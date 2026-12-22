@@ -1,0 +1,315 @@
+//! Headless-runtime interaction tests for the Manifold panel: real keyboard
+//! focus, AT-SPI tree shape, numeric entry, commit discipline and inert
+//! states — driven through the same input paths a musician uses.
+
+use crate::manifold::descriptor::PARAMS;
+use crate::manifold::{self, Action, Health, InstanceId, reduce};
+use crate::{Preview, view};
+use rune::{Env, Key, KeyEvent, Runtime};
+
+fn runtime() -> Runtime<Preview> {
+    Runtime::new(Preview::default(), view, (1920., 1080.), Env::new(true, 1.))
+}
+
+fn compact_runtime() -> Runtime<Preview> {
+    Runtime::new(Preview::default(), view, (480., 800.), Env::new(true, 1.))
+}
+
+fn key(rt: &mut Runtime<Preview>, k: Key) {
+    let event = KeyEvent::from(k);
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
+fn type_text(rt: &mut Runtime<Preview>, text: &str) {
+    for c in text.chars() {
+        key(rt, Key::Text(c.to_string()));
+    }
+}
+
+fn draft(rt: &Runtime<Preview>, slot: usize) -> f32 {
+    rt.state.manifold.editor.as_ref().unwrap().draft[slot]
+}
+
+#[test]
+fn discovery_and_addflow_through_real_clicks() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.click("manifold-open-addflow");
+    rt.frame(0.016);
+    assert!(rt.state.manifold.add_flow.open);
+    // Categories render in contract order; Forge first.
+    assert!(rt.find("manifold-cat-0").is_some());
+    assert!(rt.find("manifold-cat-1").is_some());
+    // Select Manifold, pick Plucked String, confirm.
+    rt.click("manifold-cat-1");
+    rt.frame(0.016);
+    assert_eq!(rt.state.manifold.add_flow.category, 1);
+    assert!(rt.find("manifold-inst-0").is_some());
+    rt.click("manifold-inst-0");
+    rt.frame(0.016);
+    rt.click("manifold-addflow-Add instrument");
+    rt.frame(0.016);
+    assert!(!rt.state.manifold.add_flow.open, "flow closes on confirm");
+    assert!(
+        rt.state
+            .log
+            .iter()
+            .any(|line| line.contains("AddInstrument") && line.contains("manifold/plucked-string")),
+        "typed add intent emitted: {:?}",
+        rt.state.log
+    );
+}
+
+#[test]
+fn keyboard_step_and_exact_entry_round_trip() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    // Focus the decay row directly and step it with arrows.
+    rt.update(|_, tx| tx.focus("manifold-param-decay", true));
+    rt.frame(0.016);
+    let before = draft(&rt, 0);
+    key(&mut rt, Key::Right);
+    let stepped = draft(&rt, 0);
+    assert!(
+        (stepped - (before + 0.1)).abs() < 1e-6,
+        "coarse step +0.1: {before} -> {stepped}"
+    );
+    key(&mut rt, Key::Left);
+    assert!((draft(&rt, 0) - before).abs() < 1e-6);
+    // Exact entry: Enter opens, type, Enter commits.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    type_text(&mut rt, "4.5");
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert_eq!(draft(&rt, 0), 4.5, "exact entry commits");
+    // Entry closed: the slider row is back.
+    assert!(rt.find("manifold-param-decay").is_some());
+}
+
+#[test]
+fn typed_character_seeds_entry() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("manifold-param-brightness", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Text("0".to_owned()));
+    rt.frame(0.016);
+    let entry = rt
+        .state
+        .manifold
+        .editor
+        .as_ref()
+        .unwrap()
+        .entry
+        .as_ref()
+        .expect("printable character opens entry");
+    assert_eq!(entry.edit.text, "0");
+}
+
+#[test]
+fn apply_emits_intents_and_undo_restores() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("manifold-param-decay", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.click("manifold-btn-Apply");
+    rt.frame(0.016);
+    assert!(
+        rt.state.log.iter().any(|line| line.contains("decay")),
+        "apply emitted keyed intent: {:?}",
+        rt.state.log
+    );
+    assert_eq!(rt.state.manifold.instance(InstanceId(1)).unwrap().applied[0], 2.6);
+    rt.click("manifold-btn-Undo");
+    rt.frame(0.016);
+    assert_eq!(rt.state.manifold.instance(InstanceId(1)).unwrap().applied[0], 2.5);
+}
+
+#[test]
+fn delete_resets_to_descriptor_default() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("manifold-param-decay", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    key(&mut rt, Key::Delete);
+    assert_eq!(draft(&rt, 0), PARAMS[0].default);
+}
+
+#[test]
+fn accessibility_tree_exposes_sliders_and_ranges() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    let tree = rt.accessibility_tree();
+    let decay = tree
+        .nodes
+        .iter()
+        .find_map(|(_, node)| {
+            (node.author_id() == Some("manifold-param-decay")).then_some(node)
+        })
+        .expect("decay row in a11y tree");
+    let json = format!("{decay:?}");
+    assert!(json.to_lowercase().contains("slider"), "slider role in a11y node");
+    // Exact physical readout is the accessible value.
+    let value_text = format!("{decay:?}");
+    assert!(
+        value_text.contains("2.5") || value_text.contains("2.50"),
+        "accessible value carries the physical readout"
+    );
+    // Range endpoints are the descriptor endpoints.
+    assert!(value_text.contains("0.05"), "min endpoint exposed");
+    assert!(value_text.contains("20"), "max endpoint exposed");
+}
+
+#[test]
+fn dirty_switch_guard_appears_and_protects() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    // Dirty the draft, then click a preset.
+    rt.update(|_, tx| tx.focus("manifold-param-decay", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.click("manifold-preset-1");
+    rt.frame(0.016);
+    assert!(
+        rt.find("manifold-switch-guard").is_some(),
+        "dirty-switch protection surfaces"
+    );
+    assert_eq!(draft(&rt, 0), 2.6, "draft not discarded");
+    rt.click("manifold-btn-Keep editing");
+    rt.frame(0.016);
+    assert!(rt.find("manifold-switch-guard").is_none());
+    assert_eq!(draft(&rt, 0), 2.6);
+}
+
+#[test]
+fn stale_banner_blocks_and_recovers() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    // Host replacement lands behind the open editor.
+    let replaced = rt.state.manifold.instance(InstanceId(1)).unwrap().applied;
+    rt.update(|s, _| {
+        reduce(
+            &mut s.manifold,
+            Action::HostReplaced {
+                instance: InstanceId(1),
+                revision: 9,
+                applied: replaced,
+            },
+        )
+        .unwrap();
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-stale").is_some(), "stale banner renders");
+    assert!(rt.state.manifold.editor.as_ref().unwrap().stale);
+    // Reload recovers.
+    rt.click("manifold-btn-Reload current");
+    rt.frame(0.016);
+    assert!(!rt.state.manifold.editor.as_ref().unwrap().stale);
+    assert!(rt.find("manifold-stale").is_none());
+}
+
+#[test]
+fn inert_state_renders_disabled_and_preserves_bytes() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        reduce(
+            &mut s.manifold,
+            Action::SetHealth {
+                instance: InstanceId(1),
+                health: Health::Missing,
+            },
+        )
+        .unwrap();
+    });
+    rt.frame(0.016);
+    assert!(rt.find("manifold-inert").is_some(), "inert panel renders");
+    assert!(
+        rt.find("manifold-param-decay").is_none(),
+        "no live mutation path while inert"
+    );
+    assert!(
+        rt.find("manifold-inert-decay").is_some(),
+        "state stays inspectable"
+    );
+    let instance = rt.state.manifold.instance(InstanceId(1)).unwrap();
+    assert!(
+        instance.original_bytes.is_some(),
+        "original bytes preserved"
+    );
+}
+
+#[test]
+fn compact_layout_renders_all_controls() {
+    let mut rt = compact_runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    for p in PARAMS.iter() {
+        assert!(
+            rt.find(&format!("manifold-param-{}", p.key)).is_some(),
+            "{} present in compact layout",
+            p.key
+        );
+    }
+}
+
+#[test]
+fn wide_layout_renders_all_controls() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    rt.settle_all();
+    for p in PARAMS.iter() {
+        assert!(
+            rt.find(&format!("manifold-param-{}", p.key)).is_some(),
+            "{} present at 1920x1080",
+            p.key
+        );
+    }
+    // Fixture badge is visible — no sound/integration claims.
+    assert!(rt.find("manifold-fixture-badge").is_some());
+}
+
+#[test]
+fn feedback_shows_disconnected_until_supplied() {
+    let mut rt = runtime();
+    rt.frame(0.0);
+    assert!(
+        rt.find("manifold-feedback").is_some(),
+        "feedback strip present"
+    );
+    assert!(rt.state.manifold.editor.as_ref().unwrap().feedback.is_none());
+    rt.update(|s, _| {
+        reduce(
+            &mut s.manifold,
+            Action::SupplyFeedback {
+                instance: InstanceId(1),
+                feedback: manifold::Feedback {
+                    level_dbfs: Some(-9.5),
+                    voices: Some(2),
+                    stamp: 1,
+                },
+            },
+        )
+        .unwrap();
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state
+            .manifold
+            .editor
+            .as_ref()
+            .unwrap()
+            .feedback
+            .unwrap()
+            .voices,
+        Some(2)
+    );
+}

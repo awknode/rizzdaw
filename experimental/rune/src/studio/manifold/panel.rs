@@ -1,0 +1,682 @@
+//! The `manifold/plucked-string` editor panel: seven descriptor controls
+//! with exact numeric entry, presets with favorites, Apply/Cancel/Undo/Redo
+//! discipline, dirty-switch protection, stale-draft refusal, inert states
+//! and feedback bound only to host-supplied readings. Everything interactive
+//! funnels through [`crate::manifold::dispatch`]; the view itself is pure
+//! presentation of module state.
+
+use rune::tok::space::{S1, S2, S3, S6};
+use rune::{Color, Cx, El, Key, Phase, col, el, row, spacer, text, text_input};
+use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, SECTION, Tokens};
+
+use super::descriptor::PARAMS;
+use super::state::{Action, Health, State};
+use super::{Host, dispatch};
+
+/// Panel entry point. `compact` selects the narrow layout (one column,
+/// condensed preset rows); the caller derives it from window width so the
+/// same contract serves 1920×1080 and compact arrangements.
+pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) -> El {
+    let _ = cx;
+    let state = s.manifold();
+    let mut root = col().key("manifold-panel").gap(S3).padding(S6);
+    root = root.child(header(state, t));
+    if let Some(notice) = &state.notice {
+        root = root.child(
+            text(notice.clone())
+                .font(CAPTION)
+                .color(t.danger)
+                .key("manifold-notice"),
+        );
+    }
+    match state.editor.as_ref() {
+        Some(editor) => {
+            let instance = state.instances.iter().find(|i| i.id == editor.instance);
+            match instance {
+                Some(instance) => {
+                    if instance.health.ready() {
+                        if editor.stale {
+                            root = root.child(stale_banner::<S>(t));
+                        }
+                        if editor.pending_switch.is_some() {
+                            root = root.child(switch_guard::<S>(state, t));
+                        }
+                        let controls = controls_section::<S>(state, t, compact);
+                        let side = side_section::<S>(state, t, compact);
+                        if compact {
+                            root = root.child(controls).child(side);
+                        } else {
+                            root = root.child(
+                                row()
+                                    .gap(S6)
+                                    .child(controls.grow(1.0))
+                                    .child(side.w(300.0)),
+                            );
+                        }
+                        root = root.child(commit_row::<S>(state, t));
+                        root = root.child(feedback_strip(state, t));
+                    } else {
+                        root = root.child(inert_panel(state, t, instance.health.clone()));
+                    }
+                }
+                None => {
+                    root = root.child(
+                        text("The edited instance no longer exists.")
+                            .font(LABEL)
+                            .color(t.secondary),
+                    );
+                }
+            }
+        }
+        None => {
+            root = root.child(empty_state(t));
+        }
+    }
+    root
+}
+
+fn header(state: &State, t: Tokens) -> El {
+    let dirty = state
+        .editor
+        .as_ref()
+        .and_then(|e| state.instance(e.instance).map(|i| e.dirty(i)))
+        .unwrap_or(false);
+    row()
+        .center_y()
+        .gap(S2)
+        .child(text("Plucked String").font(SECTION).color(t.text))
+        .child(
+            text("DEVELOPMENT FIXTURE")
+                .font(CAPTION)
+                .color(t.background)
+                .px(S2).py(S1)
+                .fill(t.warning)
+                .radius(4.0)
+                .key("manifold-fixture-badge"),
+        )
+        .child(spacer())
+        .child(if dirty {
+            text("Edited — not applied").font(CAPTION).color(t.warning)
+        } else {
+            text("No unsaved changes").font(CAPTION).color(t.secondary)
+        })
+}
+
+fn empty_state(t: Tokens) -> El {
+    col().gap(S2).py(S6).center().child(
+        text("No instrument open. Add one from the instrument menu.")
+            .font(LABEL)
+            .color(t.secondary),
+    )
+}
+
+/// Missing/incompatible instruments stay visible but inert: the musician
+/// keeps their saved state (original bytes preserved) and can see exactly
+/// why nothing is editable.
+fn inert_panel(state: &State, t: Tokens, health: Health) -> El {
+    let (title, detail) = match &health {
+        Health::Missing => (
+            "Instrument unavailable",
+            "The Manifold dependency is missing. The saved state is preserved byte-exact and any MIDI on the track stays editable. Reinstall or rescan the instrument to recover.",
+        ),
+        Health::Incompatible { reason } => (
+            "Incompatible instrument state",
+            reason.as_str(),
+        ),
+        Health::Ready => unreachable!("inert panel never renders for a ready instance"),
+    };
+    let editor = state.editor.as_ref();
+    let mut list = col()
+        .key("manifold-inert")
+        .role("group")
+        .label("Instrument unavailable — controls inert")
+        .gap(S3)
+        .padding(S6)
+        .fill(t.panel)
+        .border(1.0, t.stroke)
+        .radius(8.0)
+        .child(text(title).font(SECTION).color(t.warning))
+        .child(text(detail).font(CAPTION).color(t.secondary).wrap());
+    if let Some(editor) = editor {
+        // The controls stay visible but disabled, so the state is inspectable
+        // without any mutation path.
+        for (slot, value) in editor.draft.iter().enumerate() {
+            list = list.child(control_row_static(t, slot, *value, true));
+        }
+    }
+    list
+}
+
+fn stale_banner<S: Host + 'static>(t: Tokens) -> El {
+    row()
+        .key("manifold-stale")
+        .center_y()
+        .gap(S3)
+        .padding(S3)
+        .fill(t.panel)
+        .border(1.0, t.warning)
+        .radius(6.0)
+        .child(
+            text("This instrument changed outside the editor. Your draft is paused.")
+                .font(CAPTION)
+                .color(t.warning)
+                .wrap(),
+        )
+        .child(spacer())
+        .child(
+            button::<S>(t, "Reload current", true)
+                .help("Discard the paused draft and reload the instrument's current state")
+                .on_press(|s: &mut S| dispatch(s, Action::ReloadStale)),
+        )
+        .child(
+            button::<S>(t, "Close editor", true)
+                .on_press(|s: &mut S| dispatch(s, Action::CloseEditor)),
+        )
+}
+
+fn switch_guard<S: Host + 'static>(state: &State, t: Tokens) -> El {
+    let name = state
+        .editor
+        .as_ref()
+        .and_then(|e| e.pending_switch)
+        .and_then(|i| state.presets.get(i))
+        .map(|p| p.name.clone())
+        .unwrap_or_default();
+    row()
+        .key("manifold-switch-guard")
+        .role("alertdialog")
+        .label("Discard unsaved changes?")
+        .center_y()
+        .gap(S3)
+        .padding(S3)
+        .fill(t.panel)
+        .border(1.0, t.warning)
+        .radius(6.0)
+        .child(
+            text(format!(
+                "Loading \"{name}\" discards your unsaved edits."
+            ))
+            .font(CAPTION)
+            .color(t.text)
+            .wrap(),
+        )
+        .child(spacer())
+        .child(
+            button::<S>(t, "Discard edits", true)
+                .on_press(|s: &mut S| dispatch(s, Action::ConfirmSwitch)),
+        )
+        .child(
+            button::<S>(t, "Keep editing", true)
+                .on_press(|s: &mut S| dispatch(s, Action::DeclineSwitch)),
+        )
+}
+
+fn controls_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> El {
+    let editor = state.editor.as_ref().expect("controls need a session");
+    let mut list = col()
+        .key("manifold-controls")
+        .role("group")
+        .label("Plucked String controls")
+        .gap(if compact { S1 } else { S2 })
+        .focus_group();
+    for slot in 0..PARAMS.len() {
+        let entering = editor.entry.is_some() && editor.cursor == slot;
+        if entering {
+            list = list.child(entry_row::<S>(state, t, slot));
+        } else {
+            list = list.child(control_row::<S>(state, t, slot));
+        }
+    }
+    list
+}
+
+/// The interaction contract for one descriptor row: click or arrows step,
+/// shift-arrows fine-step, drag positions, double-click or Delete resets,
+/// Enter or a printable character opens exact entry. The row's accessible
+/// value is the exact physical readout.
+fn control_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
+    let editor = state.editor.as_ref().expect("row needs a session");
+    let p = &PARAMS[slot];
+    let value = editor.draft[slot];
+    let readout = p.readout(value);
+    let fraction = p.fraction(value);
+    let selected = editor.cursor == slot;
+    let key = format!("manifold-param-{}", p.key);
+    let face = col()
+        .key(key)
+        .role("slider")
+        .label(p.label)
+        .a11y_value(readout.clone())
+        .range_value(value as f64, p.min as f64, p.max as f64)
+        .range_step(p.step as f64)
+        .help(format!(
+            "{} Arrows step, Shift+arrows fine step, drag positions. Enter types an exact value; Delete or double-click resets to {}.",
+            p.help,
+            p.readout(p.default),
+        ))
+        .gap(S1)
+        .padding(S2)
+        .fill(if selected { t.raised } else { t.panel })
+        .radius(6.0)
+        .border(1.0, if selected { t.accent } else { t.stroke })
+        .child(
+            row()
+                .center_y()
+                .gap(S2)
+                .child(text(p.label).font(LABEL).color(t.text).w(110.0))
+                .child(track(t, fraction).grow(1.0))
+                .child(
+                    text(readout)
+                        .font(NUMBER)
+                        .color(t.accent)
+                        .w(76.0),
+                ),
+        );
+    t.interactive(face)
+        .focus_selected(selected)
+        .instant_changes()
+        .on_step(move |s: &mut S, delta, _| {
+            dispatch(
+                s,
+                Action::Step {
+                    param: slot,
+                    delta: delta as f32,
+                    fine: false,
+                },
+            )
+        })
+        .on_set_value(move |s: &mut S, v, _| {
+            dispatch(
+                s,
+                Action::SetExact {
+                    param: slot,
+                    value: v as f32,
+                },
+            );
+        })
+        .on_drag(move |s: &mut S, d, tx| {
+            tx.instant();
+            if d.phase == Phase::Down {
+                d.data = value;
+            }
+            if d.clicks == 2 {
+                dispatch(s, Action::ResetParam(slot));
+                return;
+            }
+            if d.cancelled() {
+                dispatch(
+                    s,
+                    Action::SetExact {
+                        param: slot,
+                        value: d.data,
+                    },
+                );
+                return;
+            }
+            // Horizontal drag: full travel across 240 logical points.
+            let span = p.max - p.min;
+            let next = p.clamp(d.data + (d.dx / 240.0) * span);
+            dispatch(
+                s,
+                Action::SetExact {
+                    param: slot,
+                    value: next,
+                },
+            );
+        })
+        .on_key_preview(move |s: &mut S, ev, tx| {
+            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
+                return false;
+            }
+            match ev.key {
+                Key::Enter => {
+                    dispatch(
+                        s,
+                        Action::BeginEntry {
+                            param: slot,
+                            seed: String::new(),
+                        },
+                    );
+                    tx.focus(format!("manifold-entry-{}", PARAMS[slot].key), true);
+                    tx.instant();
+                    true
+                }
+                Key::Delete | Key::Backspace => {
+                    dispatch(s, Action::ResetParam(slot));
+                    true
+                }
+                Key::Up if ev.mods.shift => {
+                    dispatch(
+                        s,
+                        Action::Step {
+                            param: slot,
+                            delta: 1.0,
+                            fine: true,
+                        },
+                    );
+                    true
+                }
+                Key::Down if ev.mods.shift => {
+                    dispatch(
+                        s,
+                        Action::Step {
+                            param: slot,
+                            delta: -1.0,
+                            fine: true,
+                        },
+                    );
+                    true
+                }
+                Key::Text(ref typed)
+                    if typed.chars().count() == 1 && !typed.contains(char::is_control) =>
+                {
+                    dispatch(
+                        s,
+                        Action::BeginEntry {
+                            param: slot,
+                            seed: typed.clone(),
+                        },
+                    );
+                    tx.focus(format!("manifold-entry-{}", PARAMS[slot].key), true);
+                    tx.instant();
+                    true
+                }
+                // Arrows adjust the value through the focus step handler;
+                // Page Up/Down walk the control cursor, matching the shared
+                // instrument keyboard contract.
+                Key::PageUp => {
+                    dispatch(s, Action::MoveCursor(-1));
+                    focus_cursor::<S>(s, tx);
+                    true
+                }
+                Key::PageDown => {
+                    dispatch(s, Action::MoveCursor(1));
+                    focus_cursor::<S>(s, tx);
+                    true
+                }
+                _ => false,
+            }
+        })
+}
+
+/// Move keyboard focus to the cursor's row after Page Up/Down navigation so
+/// the roving stop and focus can never diverge.
+fn focus_cursor<S: Host + 'static>(s: &mut S, tx: &mut rune::Tx) {
+    if let Some(editor) = s.manifold().editor.as_ref() {
+        let key = format!("manifold-param-{}", PARAMS[editor.cursor].key);
+        tx.focus(key, true);
+    }
+}
+
+/// Inert presentation of one control: exact value visible, every mutation
+/// path disabled.
+fn control_row_static(t: Tokens, slot: usize, value: f32, disabled: bool) -> El {
+    let p = &PARAMS[slot];
+    let readout = p.readout(value);
+    col()
+        .key(format!("manifold-inert-{}", p.key))
+        .gap(S1)
+        .padding(S2)
+        .fill(t.panel)
+        .radius(6.0)
+        .border(1.0, t.stroke)
+        .disabled(disabled)
+        .child(
+            row()
+                .center_y()
+                .gap(S2)
+                .child(text(p.label).font(LABEL).color(t.secondary).w(110.0))
+                .child(track(t, p.fraction(value)).grow(1.0))
+                .child(text(readout).font(NUMBER).color(t.secondary).w(76.0)),
+        )
+}
+
+/// The exact-entry row replaces the slider while typing: the field owns
+/// focus, Enter commits (exact refusal shows inline), Escape cancels.
+fn entry_row<S: Host + 'static>(state: &State, t: Tokens, slot: usize) -> El {
+    let editor = state.editor.as_ref().expect("entry needs a session");
+    let p = &PARAMS[slot];
+    let entry = editor.entry.as_ref().expect("entry row needs an entry");
+    let error = entry.error.clone();
+    let field = text_input(&entry.edit, NUMBER)
+        .key(format!("manifold-entry-{}", p.key))
+        .label(format!("{} exact value", p.label))
+        .single_line()
+        .autofocus()
+        .max_len(24)
+        .h(28.0)
+        .grow(1.0)
+        .padding(6.0)
+        .fill(t.background)
+        .border(1.0, t.accent)
+        .radius(4.0)
+        .color(t.text)
+        .caret_color(t.accent)
+        .placeholder(
+            match p.unit {
+                Some(unit) => format!("{}..={} {}", p.min, p.max, unit),
+                None => format!("{}..={}", p.min, p.max),
+            },
+            t.secondary,
+        )
+        .on_edit(move |s: &mut S| {
+            // The entry text lives in module state; editing writes it
+            // directly so what-you-type is exactly what commits.
+            &mut s
+                .manifold_mut()
+                .editor
+                .as_mut()
+                .expect("entry editor")
+                .entry
+                .as_mut()
+                .expect("entry")
+                .edit
+        })
+        .on_submit(move |s: &mut S, _tx| {
+            dispatch(s, Action::CommitEntry);
+        })
+        .on_input_key(move |s: &mut S, event, _tx| match event.key {
+            Key::Escape => {
+                dispatch(s, Action::CancelEntry);
+                true
+            }
+            _ => false,
+        });
+    let mut rowface = col()
+        .key(format!("manifold-entry-row-{}", p.key))
+        .gap(S1)
+        .padding(S2)
+        .fill(t.raised)
+        .radius(6.0)
+        .border(1.0, t.accent)
+        .child(
+            row()
+                .center_y()
+                .gap(S2)
+                .child(text(p.label).font(LABEL).color(t.text).w(110.0))
+                .child(field),
+        );
+    if let Some(error) = error {
+        rowface = rowface.child(text(error).font(CAPTION).color(t.danger));
+    }
+    rowface
+}
+
+/// Horizontal fraction track: filled portion in accent, remainder in stroke,
+/// laid out by grow weights so no canvas or manual measurement is needed.
+fn track(t: Tokens, fraction: f32) -> El {
+    let f = fraction.clamp(0.0, 1.0).max(0.001);
+    row()
+        .h(6.0)
+        .center_y()
+        .child(
+            el().h(6.0).grow(f).fill(t.accent).radius(3.0),
+        )
+        .child(el().h(6.0).grow((1.0 - f).max(0.001)).fill(t.stroke).radius(3.0))
+}
+
+fn commit_row<S: Host + 'static>(state: &State, t: Tokens) -> El {
+    let editor = state.editor.as_ref().expect("commit row needs a session");
+    let instance = state.instance(editor.instance);
+    let dirty = instance.map(|i| editor.dirty(i)).unwrap_or(false);
+    let stale = editor.stale;
+    let can_undo = !editor.undo.is_empty() && !stale;
+    let can_redo = !editor.redo.is_empty() && !stale;
+    row()
+        .key("manifold-commit")
+        .center_y()
+        .gap(S2)
+        .child({
+            let b = button::<S>(t, "Apply", dirty && !stale)
+                .help("Commit the draft to the instrument");
+            if dirty && !stale {
+                b.on_press(|s: &mut S| dispatch(s, Action::Apply))
+            } else {
+                b
+            }
+        })
+        .child({
+            let b = button::<S>(t, "Cancel", dirty)
+                .help("Discard the draft; nothing was written yet");
+            if dirty {
+                b.on_press(|s: &mut S| dispatch(s, Action::Cancel))
+            } else {
+                b
+            }
+        })
+        .child(spacer())
+        .child({
+            let b = button::<S>(t, "Undo", can_undo);
+            if can_undo {
+                b.on_press(|s: &mut S| dispatch(s, Action::Undo))
+            } else {
+                b
+            }
+        })
+        .child({
+            let b = button::<S>(t, "Redo", can_redo);
+            if can_redo {
+                b.on_press(|s: &mut S| dispatch(s, Action::Redo))
+            } else {
+                b
+            }
+        })
+}
+
+fn side_section<S: Host + 'static>(state: &State, t: Tokens, compact: bool) -> El {
+    let editor = state.editor.as_ref().expect("side needs a session");
+    let instance = state.instance(editor.instance);
+    let dirty = instance.map(|i| editor.dirty(i)).unwrap_or(false);
+    let mut list = col()
+        .key("manifold-presets")
+        .role("listbox")
+        .label("Presets — development fixture content")
+        .gap(S1)
+        .child(
+            text("Presets")
+                .font(LABEL)
+                .color(t.secondary)
+                .px(S1).py(S1),
+        );
+    for (index, preset) in state.presets.iter().enumerate() {
+        let name = preset.name.clone();
+        let star = if preset.favorite { "★" } else { "☆" };
+        let rowface = row()
+            .key(format!("manifold-preset-{index}"))
+            .role("option")
+            .label(format!(
+                "{}{}",
+                preset.name,
+                if preset.favorite { ", favorite" } else { "" }
+            ))
+            .center_y()
+            .gap(S2)
+            .padding(S2)
+            .fill(t.panel)
+            .radius(6.0)
+            .border(1.0, t.stroke)
+            .child(
+                text(star)
+                    .font(LABEL)
+                    .color(if preset.favorite { t.accent } else { t.secondary }),
+            )
+            .child(text(name).font(LABEL).color(t.text).grow(1.0));
+        let rowface = t.interactive(rowface).on_press(move |s: &mut S| {
+            dispatch(s, Action::SelectPreset(index));
+        });
+        let mut wrapped = row().center_y().gap(S1).child(rowface.grow(1.0)).child(
+            {
+                let fav = button::<S>(t, if preset.favorite { "Unstar" } else { "Star" }, true)
+                    .help("Toggle favorite");
+                fav.on_press(move |s: &mut S| dispatch(s, Action::ToggleFavorite(index)))
+            },
+        );
+        if compact {
+            wrapped = wrapped.child(el().w(0.0));
+        }
+        list = list.child(wrapped);
+    }
+    if dirty {
+        list = list.child(
+            text("Choosing a preset while edited asks before discarding.")
+                .font(CAPTION)
+                .color(t.secondary)
+                .wrap(),
+        );
+    }
+    list
+}
+
+/// Feedback bound only to host-supplied readings: no reading means an
+/// explicit disconnected caption, never a fabricated meter.
+fn feedback_strip(state: &State, t: Tokens) -> El {
+    let editor = state.editor.as_ref().expect("feedback needs a session");
+    let content = match editor.feedback {
+        Some(feedback) => {
+            let level = feedback
+                .level_dbfs
+                .map(|db| format!("level {db:.1} dBFS"))
+                .unwrap_or_else(|| "level not measured".to_owned());
+            let voices = feedback
+                .voices
+                .map(|v| format!("{v} voices"))
+                .unwrap_or_else(|| "voice count not reported".to_owned());
+            format!("Live readings — {level} · {voices}")
+        }
+        None => "No live readings — the host has not supplied any.".to_owned(),
+    };
+    row()
+        .key("manifold-feedback")
+        .px(S2).py(S1)
+        .child(text(content).font(CAPTION).color(t.secondary))
+}
+
+fn button<S: Host + 'static>(t: Tokens, label: &'static str, enabled: bool) -> El {
+    let face = row()
+        .key(format!("manifold-btn-{label}"))
+        .role("button")
+        .label(label)
+        .center()
+        .h(28.0)
+        .px(S3)
+        .radius(5.0)
+        .border(1.0, if enabled { t.stroke } else { t.panel })
+        .fill(if enabled { t.raised } else { t.panel })
+        .child(
+            text(label)
+                .font(LABEL)
+                .color(if enabled { t.text } else { t.secondary }),
+        );
+    if enabled {
+        t.interactive(face).press_on_return()
+    } else {
+        face.disabled(true)
+    }
+}
+
+/// Color helper reserved for future reading visualization; unused for now
+/// because no reading is ever fabricated.
+#[allow(dead_code)]
+fn reading_color(t: Tokens, supplied: bool) -> Color {
+    if supplied { t.accent } else { t.secondary }
+}

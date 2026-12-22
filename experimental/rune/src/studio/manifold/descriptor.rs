@@ -1,0 +1,331 @@
+//! `manifold/plucked-string` descriptor v0.1.0, mirrored from the Manifold
+//! pack contract pinned in issue #15 (U `30687599`). The UI/adapter exchange
+//! is stable parameter keys carrying plain finite f32 values — never
+//! normalized remaps. `freqHz` (index 0) and `trigger` (index 8) belong to
+//! the voice driver and deliberately never appear here: they are not saved
+//! knobs and no control is constructed for them.
+
+/// One saved parameter of the instrument. Panel order is presentation only;
+/// identity is always the stable `key`.
+pub struct Param {
+    /// Descriptor index in the pack contract (1..=7).
+    pub index: u8,
+    /// Stable parameter key, the only identity a host may key intents on.
+    pub key: &'static str,
+    /// Musician-facing label.
+    pub label: &'static str,
+    /// Physical unit suffix where the contract names one.
+    pub unit: Option<&'static str>,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    /// Coarse arrow-step in physical units; fine step is 1/10 of this.
+    pub step: f32,
+    pub help: &'static str,
+}
+
+impl Param {
+    pub fn clamp(&self, value: f32) -> f32 {
+        value.clamp(self.min, self.max)
+    }
+    pub fn in_range(&self, value: f32) -> bool {
+        value.is_finite() && value >= self.min && value <= self.max
+    }
+    /// Position fraction 0..=1 for presentation of an in-range value.
+    pub fn fraction(&self, value: f32) -> f32 {
+        ((self.clamp(value) - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+    }
+    /// Exact readout with unit, e.g. `2.50 s` or `0.72`. Two decimals is the
+    /// presentation floor; values carrying more precision (from exact entry)
+    /// render enough digits to stay honest, trailing zeros trimmed.
+    pub fn readout(&self, value: f32) -> String {
+        // Two decimals is the presentation floor; when that rounding would
+        // misstate the value (exact entry carries more precision) fall back
+        // to the shortest round-trip form so the readout never lies.
+        let two = format!("{:.2}", value);
+        let body = if two.parse::<f32>() == Ok(value) {
+            two
+        } else {
+            format!("{}", value)
+        };
+        match self.unit {
+            Some(unit) => format!("{} {}", body, unit),
+            None => body,
+        }
+    }
+}
+
+/// The seven saved controls of `manifold/plucked-string` 0.1.0, in contract
+/// order. Panel layout may reorder visually but never re-keys identity.
+pub const PARAMS: [Param; 7] = [
+    Param {
+        index: 1,
+        key: "decay",
+        label: "Decay",
+        unit: Some("s"),
+        min: 0.05,
+        max: 20.0,
+        default: 2.5,
+        step: 0.1,
+        help: "String decay time in seconds. Longer rings further.",
+    },
+    Param {
+        index: 2,
+        key: "brightness",
+        label: "Brightness",
+        unit: None,
+        min: 0.0,
+        max: 1.0,
+        default: 0.72,
+        step: 0.05,
+        help: "High-frequency content of the pluck. Automatable.",
+    },
+    Param {
+        index: 3,
+        key: "pickPosition",
+        label: "Pick position",
+        unit: None,
+        min: 0.05,
+        max: 0.95,
+        default: 0.22,
+        step: 0.05,
+        help: "Where along the string the pick excites it, as a fraction.",
+    },
+    Param {
+        index: 4,
+        key: "stiffness",
+        label: "Stiffness",
+        unit: None,
+        min: 0.0,
+        max: 0.95,
+        default: 0.12,
+        step: 0.05,
+        help: "String stiffness; higher values stretch partials inharmonic.",
+    },
+    Param {
+        index: 5,
+        key: "bowPressure",
+        label: "Bow pressure",
+        unit: None,
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        step: 0.05,
+        help: "Continuous bow pressure. Zero is a pure pluck.",
+    },
+    Param {
+        index: 6,
+        key: "stereoWidth",
+        label: "Stereo width",
+        unit: None,
+        min: 0.0,
+        max: 1.0,
+        default: 0.35,
+        step: 0.05,
+        help: "Stereo spread of the voice output.",
+    },
+    Param {
+        index: 7,
+        key: "level",
+        label: "Level",
+        unit: None,
+        min: 0.0,
+        max: 2.0,
+        default: 0.85,
+        step: 0.05,
+        help: "Voice output gain; 1.0 is unity, up to +6 dB above.",
+    },
+];
+
+pub const TYPE_ID: &str = "manifold/plucked-string";
+pub const VERSION: &str = "0.1.0";
+pub const SCHEMA: u32 = 1;
+
+/// The core state fixture from issue #15, byte-exact. Hosts round-trip this
+/// shape; the panel parses it for the development fixture and preserves the
+/// original bytes whenever it cannot certify compatibility.
+pub const CORE_FIXTURE: &str = r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":2.5,"brightness":0.72,"pickPosition":0.22,"stiffness":0.12,"bowPressure":0.0,"stereoWidth":0.35,"level":0.85}}"#;
+
+#[allow(dead_code)] // host integration surface
+pub fn param(key: &str) -> Option<&'static Param> {
+    PARAMS.iter().find(|p| p.key == key)
+}
+
+pub fn position(key: &str) -> Option<usize> {
+    PARAMS.iter().position(|p| p.key == key)
+}
+
+/// Parse a fixture/core-state JSON object. Only exact-schema
+/// `manifold/plucked-string` states are certified compatible; anything else
+/// returns `Err` and the caller must preserve the original bytes untouched.
+/// Hand-rolled: the object shape is fixed, flat and tiny, and this module
+/// must stay free of serialization framework dependencies.
+pub fn parse_core_state(json: &str) -> Result<[f32; 7], StateError> {
+    let expect = |needle: &str| -> Result<(), StateError> {
+        if json.contains(needle) {
+            Ok(())
+        } else {
+            Err(StateError::Incompatible)
+        }
+    };
+    expect("\"schema\":1")?;
+    expect("\"typeId\":\"manifold/plucked-string\"")?;
+    expect("\"version\":\"0.1.0\"")?;
+    let mut out = [f32::NAN; 7];
+    for (slot, p) in PARAMS.iter().enumerate() {
+        let needle = format!("\"{}\":", p.key);
+        let start = json
+            .find(&needle)
+            .map(|at| at + needle.len())
+            .ok_or(StateError::Incompatible)?;
+        let rest = &json[start..];
+        let end = rest
+            .find([',', '}'])
+            .ok_or(StateError::Incompatible)?;
+        let value: f32 = rest[..end]
+            .trim()
+            .parse()
+            .map_err(|_| StateError::Incompatible)?;
+        if !p.in_range(value) {
+            return Err(StateError::OutOfRange {
+                key: p.key,
+                value,
+            });
+        }
+        out[slot] = value;
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StateError {
+    /// Schema, type, version or shape does not match the certified fixture:
+    /// render inert and preserve original bytes.
+    Incompatible,
+    /// A value parsed but violates its descriptor range: same inert handling.
+    OutOfRange { key: &'static str, value: f32 },
+}
+
+/// Serialize values back to the exact core-state shape. Keys always emit in
+/// contract order with plain f32 values.
+#[allow(dead_code)] // host integration surface
+pub fn write_core_state(values: &[f32; 7]) -> String {
+    let pairs: Vec<String> = PARAMS
+        .iter()
+        .zip(values.iter())
+        .map(|(p, v)| format!("\"{}\":{}", p.key, json_f32(*v)))
+        .collect();
+    format!(
+        "{{\"schema\":1,\"typeId\":\"manifold/plucked-string\",\"version\":\"0.1.0\",\"values\":{{{}}}}}",
+        pairs.join(",")
+    )
+}
+
+fn json_f32(v: f32) -> String {
+    if v == v.trunc() && v.abs() < 1e7 {
+        format!("{:.1}", v)
+    } else {
+        format!("{}", v)
+    }
+}
+
+/// Parse exact numeric entry text, accepting an optional unit suffix that
+/// must match the descriptor when present. Returns the raw physical value;
+/// range validation is the caller's explicit step so refusal can be exact.
+pub fn parse_entry(p: &Param, text: &str) -> Result<f32, EntryError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(EntryError::Empty);
+    }
+    let (number, suffix) = match trimmed.find(|c: char| c.is_ascii_alphabetic()) {
+        Some(at) => (&trimmed[..at], trimmed[at..].trim()),
+        None => (trimmed, ""),
+    };
+    let value: f32 = number
+        .trim()
+        .parse()
+        .map_err(|_| EntryError::NotANumber)?;
+    if !value.is_finite() {
+        return Err(EntryError::NotANumber);
+    }
+    if !suffix.is_empty() {
+        match p.unit {
+            Some(unit) if suffix.eq_ignore_ascii_case(unit) => {}
+            _ => return Err(EntryError::BadUnit),
+        }
+    }
+    Ok(value)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryError {
+    Empty,
+    NotANumber,
+    BadUnit,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixture_round_trip_is_exact() {
+        let values = parse_core_state(CORE_FIXTURE).expect("fixture parses");
+        assert_eq!(values, [2.5, 0.72, 0.22, 0.12, 0.0, 0.35, 0.85]);
+        let written = write_core_state(&values);
+        let again = parse_core_state(&written).expect("own output parses");
+        assert_eq!(values, again);
+    }
+
+    #[test]
+    fn defaults_match_contract() {
+        let values = parse_core_state(CORE_FIXTURE).unwrap();
+        for (slot, p) in PARAMS.iter().enumerate() {
+            assert_eq!(
+                values[slot], p.default,
+                "{} default drifted from fixture",
+                p.key
+            );
+        }
+    }
+
+    #[test]
+    fn incompatible_states_are_refused() {
+        assert!(parse_core_state("{\"schema\":2,\"typeId\":\"manifold/plucked-string\",\"version\":\"0.1.0\",\"values\":{}}").is_err());
+        assert!(parse_core_state("{\"schema\":1,\"typeId\":\"manifold/other\",\"version\":\"0.1.0\",\"values\":{}}").is_err());
+        assert!(parse_core_state("{\"schema\":1,\"typeId\":\"manifold/plucked-string\",\"version\":\"0.2.0\",\"values\":{}}").is_err());
+        assert!(parse_core_state("not json").is_err());
+    }
+
+    #[test]
+    fn out_of_range_is_distinguished() {
+        let bad = CORE_FIXTURE.replace("\"decay\":2.5", "\"decay\":25.0");
+        assert_eq!(
+            parse_core_state(&bad),
+            Err(StateError::OutOfRange {
+                key: "decay",
+                value: 25.0
+            })
+        );
+    }
+
+    #[test]
+    fn entry_parsing() {
+        let decay = param("decay").unwrap();
+        assert_eq!(parse_entry(decay, "2.5").unwrap(), 2.5);
+        assert_eq!(parse_entry(decay, "2.5 s").unwrap(), 2.5);
+        assert_eq!(parse_entry(decay, "  3.0  ").unwrap(), 3.0);
+        assert_eq!(parse_entry(decay, "2.5 Hz"), Err(EntryError::BadUnit));
+        assert_eq!(parse_entry(decay, "abc"), Err(EntryError::NotANumber));
+        assert_eq!(parse_entry(decay, ""), Err(EntryError::Empty));
+        let bright = param("brightness").unwrap();
+        // Unitless control accepts no suffix at all.
+        assert_eq!(parse_entry(bright, "0.5 s"), Err(EntryError::BadUnit));
+    }
+
+    #[test]
+    fn readouts_carry_units() {
+        assert_eq!(param("decay").unwrap().readout(2.5), "2.50 s");
+        assert_eq!(param("brightness").unwrap().readout(0.72), "0.72");
+    }
+}

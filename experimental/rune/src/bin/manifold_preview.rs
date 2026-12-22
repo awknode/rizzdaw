@@ -1,0 +1,120 @@
+//! Isolated preview harness for the Manifold instrument interface module
+//! (MAN-UI-01). Development fixture only: no audio, no engine, no project
+//! document. The harness plays the host role for the fixture instance —
+//! applying emitted intents to the in-memory instance record — and records
+//! every intent in a visible log so reviewers can watch exactly what the
+//! panel emits. Compiled standalone: the module never enters the Studio
+//! binary until Astra registers it.
+#![forbid(unsafe_code)]
+
+// The module is library-shaped: the harness exercises the interactive
+// surface, while host-integration items (state writing, health transitions,
+// some descriptor metadata) only gain callers when Astra composes the module.
+#[allow(dead_code)]
+#[path = "../studio/manifold/mod.rs"]
+mod manifold;
+
+use manifold::{Action, Host, Intent, State, addflow, dispatch, panel};
+use rizzdaw_rune::design::{CAPTION, Direction, LABEL, Tokens};
+use rune::tok::space::{S2, S3, S6};
+use rune::{Cx, El, col, row, text};
+
+pub struct Preview {
+    manifold: State,
+    /// Every emitted intent, newest last — visible proof of the typed
+    /// instance+key contract.
+    log: Vec<String>,
+    direction: Direction,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        let mut manifold = State::fixture();
+        // The fixture opens its editor immediately: one Plucked String
+        // instance at contract defaults.
+        let _ = manifold::reduce(&mut manifold, Action::OpenEditor(manifold::InstanceId(1)));
+        Self {
+            manifold,
+            log: Vec::new(),
+            direction: Direction::Instrument,
+        }
+    }
+}
+
+impl Host for Preview {
+    fn manifold(&self) -> &State {
+        &self.manifold
+    }
+    fn manifold_mut(&mut self) -> &mut State {
+        &mut self.manifold
+    }
+    fn emit(&mut self, intent: Intent) {
+        self.log.push(format!("{intent:?}"));
+    }
+}
+
+fn view(s: &Preview, cx: &mut Cx<Preview>) -> El {
+    let t = s.direction.tokens();
+    let width = cx.window_size().0;
+    let compact = width < 900.0;
+    let mut root = col()
+        .key("manifold-preview")
+        .fill(t.background)
+        .padding(S6)
+        .gap(S3);
+    root = root.child(
+        row().center_y().gap(S2).child(
+            text("Manifold interface preview — development fixture")
+                .font(LABEL)
+                .color(t.secondary),
+        ),
+    );
+    root = root.child(
+        row().center_y().gap(S2).child(
+            open_add_button(t),
+        ),
+    );
+    root = root.child(panel::view(s, cx, t, compact));
+    root = root.child(addflow::view(s, cx, t));
+    if !s.log.is_empty() {
+        let mut log = col().gap(S2 / 2.0).child(
+            text("Emitted intents")
+                .font(CAPTION)
+                .color(t.secondary),
+        );
+        for line in s.log.iter().rev().take(8).rev() {
+            log = log.child(text(line.clone()).font(CAPTION).color(t.accent));
+        }
+        root = root.child(log);
+    }
+    root
+}
+
+fn open_add_button(t: Tokens) -> El {
+    row()
+        .key("manifold-open-addflow")
+        .role("button")
+        .label("Add instrument")
+        .center()
+        .h(28.0)
+        .px(S3)
+        .radius(5.0)
+        .border(1.0, t.stroke)
+        .fill(t.raised)
+        .child(text("Add instrument").font(LABEL).color(t.text))
+        .focusable(true)
+        .on_press(|s: &mut Preview| dispatch(s, Action::OpenAddFlow))
+}
+
+fn main() {
+    rune::run(rune::AppSpec::new(
+        "RizzDAW / Manifold interface preview",
+        (1920.0, 1080.0),
+        Preview::default,
+        view,
+    ));
+}
+
+#[cfg(test)]
+#[path = "../studio/manifold/harness_tests.rs"]
+mod harness_tests;
