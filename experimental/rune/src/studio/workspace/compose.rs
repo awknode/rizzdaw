@@ -11,6 +11,9 @@ const LOWER: GroupId = GroupId(1);
 const EDITORS: GroupId = GroupId(2);
 const SOUND: GroupId = GroupId(3);
 
+#[path = "compose/presets.rs"]
+pub mod presets;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Notes,
@@ -205,6 +208,16 @@ impl Compose {
 
     pub fn resize(&mut self, ratio: f32, commit: bool) {
         self.resize_group(self.model.main().group_id(), ratio, commit);
+    }
+
+    pub fn balance(&mut self) {
+        self.cancel();
+        let mut tx = self.model.begin_transaction();
+        if tx.equalize_window(&self.catalog, WindowId::MAIN).is_ok()
+            && tx.staged_workspace().main() != self.model.main()
+        {
+            let _ = tx.commit(&mut self.model, &self.catalog);
+        }
     }
 
     pub fn resize_group(&mut self, group: GroupId, ratio: f32, commit: bool) {

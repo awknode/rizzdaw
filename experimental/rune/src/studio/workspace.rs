@@ -160,7 +160,7 @@ impl ui::Host for Studio {
                 "save" => recall::save(self),
                 "restore" => recall::restore(self),
                 "reset" => recall::reset(self),
-                "balance" => self.workspace.lower.resize(0.5, true),
+                "balance" => self.workspace.lower.balance(),
                 "move" => region::toggle_move(self),
                 "exit" if can_leave(self) => {
                     self.workspace.enabled = false;
