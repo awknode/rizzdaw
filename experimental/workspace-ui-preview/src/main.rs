@@ -72,6 +72,10 @@ pub struct Preview {
     pub portability_intents: Vec<String>,
     pub precisions: Vec<workspace_ui::automation_precision::AutomationPrecisionModel>,
     pub precision_intents: Vec<String>,
+    pub stereo_reports: Vec<workspace_ui::stereo_report::StereoReportModel>,
+    pub stereo_report_intents: Vec<String>,
+    pub notes_toolbars: Vec<workspace_ui::notes_toolbar::NotesToolbarModel>,
+    pub notes_toolbar_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -457,6 +461,67 @@ impl Default for Preview {
             transport_intents: Vec::new(),
             portability_intents: Vec::new(),
             precision_intents: Vec::new(),
+            stereo_report_intents: Vec::new(),
+            notes_toolbar_intents: Vec::new(),
+            notes_toolbars: {
+                use workspace_ui::notes_toolbar::*;
+                vec![
+                    NotesToolbarModel {
+                        key: "ntb".into(), note_count: 47,
+                        key_scale: Some(KeyScale { root: "C".into(), scale: "minor".into() }),
+                        velocity: ValueState::Uniform(12.0),
+                        expression: ValueState::Mixed,
+                        humanize: ValueState::Uniform(8.0),
+                        humanize_seed: Some(1234),
+                        humanize_max_ticks: Some(30.0),
+                        groove: ValueState::Uniform(54.0),
+                        gate: ValueState::Uniform(85.0),
+                        quantize_strength: ValueState::Uniform(75.0),
+                        chord_inversion: ValueState::Unsupported,
+                        before_after: Some(("47 notes · mean velocity 64 · span C1–G5".into(), "47 notes · mean velocity 76 · span C1–G5".into())),
+                        session: 8, revision: 1,
+                    },
+                    NotesToolbarModel {
+                        key: "ntb-e".into(), note_count: 0,
+                        key_scale: None,
+                        velocity: ValueState::Unsupported,
+                        expression: ValueState::Unsupported,
+                        humanize: ValueState::Unsupported,
+                        humanize_seed: None, humanize_max_ticks: None,
+                        groove: ValueState::Unsupported,
+                        gate: ValueState::Unsupported,
+                        quantize_strength: ValueState::Unsupported,
+                        chord_inversion: ValueState::Unsupported,
+                        before_after: None,
+                        session: 8, revision: 1,
+                    },
+                ]
+            },
+            stereo_reports: {
+                use workspace_ui::stereo_report::*;
+                let mk = |id: &str, ix: u32, label: &str, measure: StemMeasure| StereoStem {
+                    track_id: id.into(), track_index: ix, label: label.into(), measure,
+                };
+                let m = |pl: f32, pr: f32, rl: f32, rr: f32, cl: u64, cr: u64, pre: Option<[f32;2]>, zero: [bool;2]| StemMeasure::Measured(StereoMeasure {
+                    peak: [pl, pr], rms: [rl, rr], clipped: [cl, cr], pre_clamp_overload: pre, pre_dither_zero: zero,
+                });
+                vec![
+                    StereoReportModel {
+                        key: "srp".into(), job: "job-17".into(), snapshot: 42,
+                        master: m(-0.3, -0.4, -12.1, -12.3, 4, 1, Some([2.3, 1.8]), [false, false]),
+                        stems: vec![
+                            mk("trk-pad", 3, "Pad", m(-8.2, -8.5, -20.4, -20.9, 0, 0, None, [false, false])),
+                            mk("trk-bass", 4, "Bass", m(-6.1, -6.1, -18.0, -18.0, 0, 0, None, [false, false])),
+                            mk("trk-gtr", 8, "Guitar", m(-9.0, -9.2, -21.0, -21.2, 12, 7, None, [false, false])),
+                            mk("trk-drums", 6, "Drums", StemMeasure::NoReport),
+                            mk("trk-flute", 5, "Flute melody with a rather long descriptive track name", m(-10.3, -9.8, -22.5, -22.0, 0, 0, None, [true, false])),
+                            mk("trk-vox", 7, "Voice", m(-30.0, -30.0, -40.0, -40.0, 0, 0, None, [true, true])),
+                        ],
+                        page: 0, page_size: 4,
+                        session: 7, revision: 1,
+                    },
+                ]
+            },
             precisions: {
                 use workspace_ui::automation_precision::*;
                 use workspace_ui::automation_strip::PointValueKind as K;
@@ -1255,6 +1320,12 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.precisions.iter() {
         root = root.child(workspace_ui::automation_precision::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.stereo_reports.iter() {
+        root = root.child(workspace_ui::stereo_report::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.notes_toolbars.iter() {
+        root = root.child(workspace_ui::notes_toolbar::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2394,6 +2465,66 @@ impl workspace_ui::automation_precision::AutomationPrecisionHost for Preview {
             } else if let Some(d) = m.default_value {
                 m.current_value = Some(d);
             }
+            m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::stereo_report::StereoReportHost for Preview {
+    fn stereo_report_intent(&mut self, action: workspace_ui::stereo_report::StereoReportAction) {
+        use workspace_ui::stereo_report::StereoReportAction as A;
+        match action {
+            A::Inspect { key, track_id, track_index, snapshot, session, revision } => {
+                if let Some(m) = self.stereo_reports.iter_mut().find(|m| m.key == key) {
+                    if m.session != session || m.revision != revision {
+                        self.stereo_report_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    if m.snapshot != snapshot {
+                        self.stereo_report_intents.push(format!("retired-snapshot:{key}"));
+                        return;
+                    }
+                    // 358: index validated against stable id — mismatch refuses.
+                    let valid = m.stems.iter().any(|st| st.track_id == track_id && st.track_index == track_index);
+                    if !valid {
+                        self.stereo_report_intents.push(format!("refused-index:{key}:{track_id}"));
+                        return;
+                    }
+                    self.stereo_report_intents.push(format!("inspect:{key}:{track_id}"));
+                    m.revision += 1;
+                }
+            }
+            A::Page { key, page, session, revision } => {
+                if let Some(m) = self.stereo_reports.iter_mut().find(|m| m.key == key) {
+                    if m.session != session || m.revision != revision {
+                        self.stereo_report_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    self.stereo_report_intents.push(format!("page:{key}:{page}"));
+                    m.page = page;
+                    m.revision += 1;
+                }
+            }
+        }
+    }
+}
+
+impl workspace_ui::notes_toolbar::NotesToolbarHost for Preview {
+    fn notes_toolbar_intent(&mut self, action: workspace_ui::notes_toolbar::NotesToolbarAction) {
+        use workspace_ui::notes_toolbar::NotesToolbarAction as A;
+        let (tag, key, session, revision) = match &action {
+            A::SubmitEntry { key, session, revision, .. } => ("submit".to_owned(), key.clone(), *session, *revision),
+            A::Cancel { key, session, revision } => ("cancel".to_owned(), key.clone(), *session, *revision),
+            A::Reset { key, param, session, revision } => {
+                (format!("reset-{}", param.name().replace(' ', "-")), key.clone(), *session, *revision)
+            }
+        };
+        if let Some(m) = self.notes_toolbars.iter_mut().find(|m| m.key == key) {
+            if m.session != session || m.revision != revision {
+                self.notes_toolbar_intents.push(format!("retired-stale:{key}"));
+                return;
+            }
+            self.notes_toolbar_intents.push(format!("{tag}:{key}"));
             m.revision += 1;
         }
     }
