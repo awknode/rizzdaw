@@ -88,6 +88,15 @@ fn tab_face<S: Host + 'static>(state: &State, t: Tokens, index: usize, tab: &Tab
         None => format!("{}. Arrows move between tabs, Enter activates.", tab.title),
     };
     face = face.help(help);
+    // Identical display names must not collide for assistive tech: when
+    // another tab shares the title, the accessible name gains an honest
+    // ordinal disambiguator — stable per position, never fabricated.
+    let dup = state.tabs.iter().filter(|tb| tb.title == tab.title).count() > 1;
+    if dup {
+        let nth = state.tabs.iter().take(index + 1).filter(|tb| tb.title == tab.title).count();
+        let total = state.tabs.iter().filter(|tb| tb.title == tab.title).count();
+        face = face.label(format!("{} ({} of {})", tab.title, nth, total));
+    }
     // One interaction path for enabled and disabled tabs alike: the
     // reducer is the single honest gate — ClickTab/ActivateFocused move the
     // roving focus (disabled stays discoverable) but never emit activation
