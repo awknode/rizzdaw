@@ -1,11 +1,13 @@
 //! Snapshot-based stereo mixdown and source stems. Never borrow live processors.
 
+mod levels;
 mod progress;
 #[cfg(test)]
 pub(super) mod selection;
 #[cfg(test)]
 mod session_probe;
 mod stems;
+pub use levels::{StemLevels, StereoLevels};
 pub use progress::ExportProgress;
 
 use std::fs::{self, File};
@@ -287,10 +289,12 @@ impl Snapshot {
         let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
         let mut post = [[0.0; 2]; BLOCK];
         let mut levels = rizz_engine::MasterLevels::default();
+        let mut meter = levels::Meter::default();
         // Delay the tap on the master clock *before* trimming. Only the
         // intersection of the leading silence and requested range is written.
         for _ in frames.start..delay.min(frames.end) {
             depth.frame(out, &mut dither, [0.; 2])?;
+            meter.observe([0.; 2]);
         }
         // Run from zero so effects and automation match a trim of the full mix.
         for offset in (0..frames.end).step_by(BLOCK) {
@@ -325,12 +329,13 @@ impl Snapshot {
                     [left[i], right[i]]
                 };
                 depth.frame(out, &mut dither, pair)?;
+                meter.observe(pair);
             }
             progress.rendered(offset + n, frames.end);
         }
         self.check_devices(&plan)?;
         if track.is_none() {
-            progress.master(levels);
+            progress.master(levels, meter.finish(frames.len())?);
         }
         progress.flush()
     }
@@ -647,6 +652,80 @@ mod tests {
     }
 
     #[test]
+    fn stereo_delivery_measures_the_float_files_after_pdc_trim_and_before_pcm_clamp() -> Result<()>
+    {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        let folder = Folder::new()?;
+        let path = DocumentController::create(&folder.0.join("Levels.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        ctl.set_tempo(120.)?;
+        let source = folder.0.join("Stereo.wav");
+        let mut wav = hound::WavWriter::create(
+            &source,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )?;
+        for _ in 0..12_000 {
+            wav.write_sample(0.95_f32)?;
+            wav.write_sample(-0.125_f32)?;
+        }
+        wav.finalize()?;
+        let track = ctl.add_track("Hot")?; // Leave an empty track before the source.
+        ctl.import_audio(&source, track, 0)?;
+        ctl.set_volume(track, 6.)?;
+        ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+        let render = |depth| -> Result<_> {
+            let progress = ExportProgress::default();
+            let set = ctl
+                .export_delivery_tracked_to(
+                    &folder.0,
+                    WavRange::Ticks(1, 241),
+                    depth,
+                    progress.clone(),
+                )?
+                .join()
+                .expect("delivery worker")?;
+            Ok((set, progress))
+        };
+        let (set, float) = render(WavDepth::Float32)?;
+        let stems = float.completed_stems().unwrap();
+        assert_eq!(stems.len(), 1);
+        assert_eq!(stems[0].track, track);
+        assert_eq!(stems[0].name, "02 - Hot.wav");
+        let stem = stems[0].levels;
+        assert!(stem.clipped[0] > 0 && stem.clipped[1] == 0);
+        let master = float.completed_master_stereo().unwrap();
+        for (name, levels) in [("02 - Hot.wav", stem), ("Master.wav", master)] {
+            let samples = hound::WavReader::open(set.join(name))?
+                .into_samples::<f32>()
+                .collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(samples.len(), 12_000);
+            assert_eq!(levels.frames, 6_000);
+            if name != "Master.wav" {
+                // 120 frames compensation minus the 25 frames trimmed at start.
+                assert!(samples[..95 * 2].iter().all(|v| *v == 0.));
+            }
+            for ch in 0..2 {
+                let channel = samples.iter().skip(ch).step_by(2).copied();
+                let peak = channel.clone().map(f32::abs).fold(0., f32::max);
+                let clips = channel.clone().filter(|v| v.abs() > 1.).count();
+                let energy: f64 = channel.map(|v| f64::from(v).powi(2)).sum();
+                assert_eq!(levels.peak[ch], peak);
+                assert_eq!(levels.clipped[ch], clips as u64);
+                assert!((levels.rms[ch] - (energy / 6_000.).sqrt()).abs() < 1e-12);
+            }
+        }
+        let (_, pcm) = render(WavDepth::Pcm16)?;
+        assert_eq!(pcm.completed_stems(), Some(stems));
+        assert_eq!(pcm.completed_master_stereo(), Some(master));
+        Ok(())
+    }
+
+    #[test]
     fn master_gain_after_limiter_reports_only_delivered_samples() -> Result<()> {
         use rizz_core::{BuiltinKind, edit::DeviceTarget};
         let folder = Folder::new()?;
@@ -689,6 +768,9 @@ mod tests {
             .join()
             .expect("delivery worker")?;
         assert_eq!(progress.completed_master(), Some(raised));
+        let delivered = progress.completed_master_stereo().unwrap();
+        assert_eq!(delivered.peak.into_iter().fold(0., f32::max), 1.);
+        assert_eq!(delivered.clipped, [0; 2]);
         assert_eq!(fs::read(wav)?, fs::read(set.join("Master.wav"))?);
         // Middle gap, after the limiter's lookahead. Earlier loud audio is
         // still processed for state but is not part of this measurement.
@@ -705,16 +787,22 @@ mod tests {
         let result = publish_tracked(&path, &progress, |out| {
             progress.begin()?;
             out.write_all(b"staging")?;
-            progress.master(rizz_engine::MasterLevels {
-                peak: 1.5,
-                clipped: 1,
-            });
+            let mut meter = levels::Meter::default();
+            meter.observe([1., 0.]);
+            progress.master(
+                rizz_engine::MasterLevels {
+                    peak: 1.5,
+                    clipped: 1,
+                },
+                meter.finish(1)?,
+            );
             progress.flush()?;
             assert!(progress.cancel());
             Ok(())
         });
         assert!(result.is_err());
         assert_eq!(progress.completed_master(), None);
+        assert_eq!(progress.completed_master_stereo(), None);
         assert_eq!(fs::read_dir(&folder.0)?.count(), 0);
         let ctl = folder.open()?;
         let count = fs::read_dir(&folder.0)?.count();

@@ -303,10 +303,10 @@ fn published_delivery_navigates_only_while_the_render_snapshot_matches() -> anyh
     let mut s = Studio::new(crate::Score::load(&source, true)?);
     s.switch(Page::Output);
     let doc = s.song.doc().clone();
-    for track in doc.tracks() {
+    for track in doc.tracks().iter().skip(1) {
         s.song.ctl.set_mute(track.id(), true)?;
     }
-    s.song.ctl.set_loop(Some((240, 480)), true)?;
+    s.song.ctl.set_loop(Some((0, 960)), true)?;
     let mut rt = Runtime::new(s, crate::view, (1600., 1080.), rune::Env::new(true, 1.));
     let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
     rt.poll = Some(crate::poll);
@@ -336,17 +336,17 @@ fn published_delivery_navigates_only_while_the_render_snapshot_matches() -> anyh
             .and_then(|e| e.text.clone())
             .unwrap()
     };
-    assert!(text(&rt, "export-report-master").contains("Master silent"));
-    assert!(text(&rt, "export-report-missing").contains("RMS"));
-    assert!(
-        rt.find(&format!("wui-exr-{report}-master")).is_none(),
-        "no invented L/R peak"
-    );
+    assert!(text(&rt, "export-report-master").contains("Master RMS L"));
+    assert!(text(&rt, "export-report-missing").contains("invalid sample counts"));
+    assert!(text(&rt, &format!("wui-exr-{report}-master")).contains("peak L"));
+    let audible = text(&rt, &format!("wui-exr-{report}-stem-0-text"));
+    assert!(audible.contains("peak L") && audible.contains("RMS L"));
     let row = format!("wui-exr-{report}-stem-2");
+    assert!(text(&rt, &format!("{row}-text")).contains("silent pre-dither"));
     let position = rt.state.position;
     rt.click(&row);
     assert!(rt.state.page == Page::Arrange);
-    assert_eq!((rt.state.track, rt.state.anchor), (2, 240));
+    assert_eq!((rt.state.track, rt.state.anchor), (2, 0));
     assert_eq!(rt.state.position, position);
     assert!(std::sync::Arc::ptr_eq(rt.state.song.doc(), &before));
 

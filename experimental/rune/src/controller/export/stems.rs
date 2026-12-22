@@ -1,8 +1,8 @@
 //! One complete native graph pass for every source plus the optional master.
 
 use super::{
-    BLOCK, Dither, DocumentController, ExportProgress, OfflineRenderer, Snapshot, WavDepth,
-    WavRange,
+    BLOCK, Dither, DocumentController, ExportProgress, OfflineRenderer, Snapshot, StemLevels,
+    WavDepth, WavRange, levels::Meter,
 };
 use anyhow::{Context, Result, ensure};
 use rizz_engine::mix::v2::{Patch, Role};
@@ -114,7 +114,8 @@ impl DocumentController {
 }
 
 struct Sink {
-    silent_name: Option<String>,
+    source: Option<(rizz_core::TrackId, String)>,
+    meter: Meter,
     out: BufWriter<File>,
     dither: Dither,
     tap: Option<usize>,
@@ -151,11 +152,14 @@ impl Snapshot {
             };
             // Each encoder has its own RNG. Apply compensation *before* range
             // trim, including the same initial dithered silence as single taps.
+            let mut meter = Meter::default();
             for _ in frames.start..delay.min(frames.end) {
                 depth.frame(&mut out, &mut dither, [0.; 2])?;
+                meter.observe([0.; 2]);
             }
             sinks.push(Sink {
-                silent_name: id.map(|_| name),
+                source: id.map(|id| (id, name)),
+                meter,
                 out,
                 dither,
                 tap,
@@ -200,32 +204,31 @@ impl Snapshot {
                         Some(index) => taps[index].1[i],
                         None => [left[i], right[i]],
                     };
-                    // Measure exactly the delivered interval, excluding pre-roll,
-                    // before integer dither can turn digital silence into noise.
-                    if sink.silent_name.is_some() && pair != [0., 0.] {
-                        sink.silent_name = None;
-                    }
                     depth.frame(&mut sink.out, &mut sink.dither, pair)?;
+                    sink.meter.observe(pair);
                 }
             }
             progress.rendered(offset + n, frames.end);
         }
         self.check_devices(&plan)?;
-        progress.silent_stems(
-            sinks
-                .iter_mut()
-                .filter_map(|s| s.silent_name.take())
-                .collect(),
-        );
-        if include_master {
-            progress.master(levels);
-        }
         progress.flush()?;
+        let mut stems = Vec::with_capacity(buffers.len());
         for mut sink in sinks {
             progress.check()?;
             sink.out.flush()?;
             sink.out.get_ref().sync_all()?;
+            let delivered = sink.meter.finish(frames.len())?;
+            if let Some((track, name)) = sink.source {
+                stems.push(StemLevels {
+                    track,
+                    name,
+                    levels: delivered,
+                });
+            } else {
+                progress.master(levels, delivered);
+            }
         }
+        progress.stems(stems);
         Ok(())
     }
 }
@@ -377,6 +380,11 @@ mod tests {
             .join()
             .expect("PCM16 delivery worker")?;
         assert_eq!(progress.completed_silent_stems().unwrap(), &[STEM]);
+        let measured = progress.completed_stems().unwrap()[0].levels;
+        assert_eq!(measured.frames, 6_000);
+        assert_eq!(measured.peak, [0.; 2]);
+        assert_eq!(measured.rms, [0.; 2]);
+        assert_eq!(progress.completed_master_stereo(), Some(measured));
         assert_eq!(
             progress.completed_master(),
             Some(rizz_engine::MasterLevels::default())
@@ -403,6 +411,8 @@ mod tests {
         .join()
         .expect("master worker")?;
         assert_eq!(mix.completed_master(), progress.completed_master());
+        assert_eq!(mix.completed_master_stereo(), Some(measured));
+        assert!(mix.completed_stems().is_none());
         assert!(mix.completed_silent_stems().is_none());
         Ok(())
     }
@@ -430,6 +440,8 @@ mod tests {
                 assert!(stage.join(STEM).is_file() && stage.join("Master.wav").is_file());
                 assert!(observer.completed_silent_stems().is_none());
                 assert!(observer.completed_master().is_none());
+                assert!(observer.completed_stems().is_none());
+                assert!(observer.completed_master_stereo().is_none());
                 if cancel {
                     assert!(observer.cancel());
                 } else {
@@ -444,6 +456,8 @@ mod tests {
             }
             assert!(observer.completed_silent_stems().is_none());
             assert!(observer.completed_master().is_none());
+            assert!(observer.completed_stems().is_none());
+            assert!(observer.completed_master_stereo().is_none());
             assert!(observer.completed_phases().is_none());
             assert_eq!(fs::read_dir(&parent)?.count(), 0);
         }

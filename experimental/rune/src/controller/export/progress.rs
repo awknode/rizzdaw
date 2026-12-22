@@ -1,5 +1,6 @@
 //! A single worker owns each export. Cancellation and publication contend
 //! for the same state transition so an accepted cancel can never publish.
+use super::{StemLevels, StereoLevels};
 use anyhow::{Result, ensure};
 use std::sync::{
     Arc, OnceLock,
@@ -23,7 +24,8 @@ struct State {
     saving: OnceLock<Duration>,
     publishing: OnceLock<Duration>,
     finished: OnceLock<Duration>,
-    master: OnceLock<rizz_engine::MasterLevels>,
+    master: OnceLock<(rizz_engine::MasterLevels, StereoLevels)>,
+    stems: OnceLock<Vec<StemLevels>>,
     silent_stems: OnceLock<Vec<String>>,
     stage: AtomicU8,
     percent: AtomicU8,
@@ -42,6 +44,7 @@ impl Default for ExportProgress {
             publishing: OnceLock::new(),
             finished: OnceLock::new(),
             master: OnceLock::new(),
+            stems: OnceLock::new(),
             silent_stems: OnceLock::new(),
             stage: AtomicU8::new(PREPARING),
             percent: AtomicU8::new(0),
@@ -57,18 +60,37 @@ impl ExportProgress {
         self.0.silent_stems.get().map(Vec::as_slice)
     }
 
-    pub(super) fn silent_stems(&self, names: Vec<String>) {
+    /// Published source files in document order, with compensated, trimmed
+    /// stereo measurements at the input to the WAV encoder.
+    pub fn completed_stems(&self) -> Option<&[StemLevels]> {
+        self.0.finished.get()?;
+        self.0.stems.get().map(Vec::as_slice)
+    }
+
+    pub(super) fn stems(&self, stems: Vec<StemLevels>) {
+        let names = stems
+            .iter()
+            .filter(|s| s.levels.silent())
+            .map(|s| s.name.clone())
+            .collect();
         let _ = self.0.silent_stems.set(names);
+        let _ = self.0.stems.set(stems);
     }
 
     /// Only delivered master frames. A cancelled or failed publication and
     /// a stems-only job never yield a measurement, even after a full render.
     pub fn completed_master(&self) -> Option<rizz_engine::MasterLevels> {
         self.0.finished.get()?;
-        self.0.master.get().copied()
+        self.0.master.get().map(|(engine, _)| *engine)
     }
-    pub(super) fn master(&self, levels: rizz_engine::MasterLevels) {
-        let _ = self.0.master.set(levels);
+    /// After the engine's output clamp, before WAV encoding and dither.
+    /// `completed_master` separately retains the pre-clamp overload warning.
+    pub fn completed_master_stereo(&self) -> Option<StereoLevels> {
+        self.0.finished.get()?;
+        self.0.master.get().map(|(_, delivered)| *delivered)
+    }
+    pub(super) fn master(&self, levels: rizz_engine::MasterLevels, delivered: StereoLevels) {
+        let _ = self.0.master.set((levels, delivered));
     }
     pub fn elapsed(&self) -> Duration {
         self.0

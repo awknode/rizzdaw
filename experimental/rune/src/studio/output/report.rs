@@ -1,5 +1,5 @@
-//! Completed tracked exports only. The controller reports one master maximum
-//! and a list of exact-zero stem filenames, not a manifest or per-channel data.
+//! Completed tracked exports only. Keep delivered stereo levels distinct from
+//! the engine's pre-clamp master warning and the currently edited mix.
 use super::{Page, Palette, Product, Studio};
 use crate::workspace_ui::{
     export_issues::{
@@ -8,18 +8,24 @@ use crate::workspace_ui::{
     },
     progress_list::JobState,
 };
+use rizzdaw_rune::controller::export::StereoLevels;
 use rune::{Cx, El};
 
-// controller/export/stems.rs preserves the one-based document index in
-// "NN - label.wav", even when empty tracks and buses are skipped. Never use
-// the position in the silent subset or match sanitized, non-unique labels.
-fn track_index(name: &str, tracks: usize) -> Option<usize> {
-    let (number, _) = name.strip_suffix(".wav")?.split_once(" - ")?;
-    if number.len() != 2 || !number.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+// A zero channel is -inf dBFS, never an arbitrary meter floor. Convert before
+// narrowing so even a sparse, very quiet nonzero RMS remains distinguishable.
+fn dbfs(level: f64) -> f32 {
+    (20. * level.log10()) as f32
+}
+
+fn measurement(levels: StereoLevels) -> StemMeasurement {
+    if levels.silent() {
+        StemMeasurement::SilentPreDither
+    } else {
+        StemMeasurement::Measured {
+            peak_dbfs: levels.peak.map(|v| dbfs(v.into())),
+            rms_dbfs: levels.rms.map(dbfs),
+        }
     }
-    let index = number.parse::<usize>().ok()?.checked_sub(1)?;
-    (index < tracks).then_some(index)
 }
 
 fn model(s: &Studio) -> Option<ExportReportModel> {
@@ -38,22 +44,26 @@ fn model(s: &Studio) -> Option<ExportReportModel> {
     let page = out.tasks.report_page;
     let stems = out
         .progress
-        .completed_silent_stems()
+        .completed_stems()
         .unwrap_or_default()
         .iter()
         .enumerate()
         .skip(page * MAX_MOUNTED)
         .take(MAX_MOUNTED)
-        .map(|(i, name)| StemResult {
+        .map(|(i, stem)| StemResult {
             key: i.to_string(),
-            label: name.clone(),
-            measurement: StemMeasurement::SilentPreDither,
-            // Neutral presentation: no reported cause, clipping or invalid count.
+            label: stem.name.clone(),
+            measurement: measurement(stem.levels),
+            // No inference about causes of silence from current mixer state.
             context: StemContext::Normal,
-            clipped: false,
+            clipped: stem.levels.clipped != [0; 2],
             invalid_samples: None,
             track_index: if current {
-                track_index(name, s.song.doc().tracks().len())
+                s.song
+                    .doc()
+                    .tracks()
+                    .iter()
+                    .position(|track| track.id() == stem.track)
             } else {
                 None
             },
@@ -66,11 +76,14 @@ fn model(s: &Studio) -> Option<ExportReportModel> {
         revision: stamp.revision,
         completion: ReportCompletion::Complete,
         output_path: job.output_path.clone(),
-        master_peak_dbfs: None, // A scalar maximum cannot stand in for L/R.
+        master_peak_dbfs: out
+            .progress
+            .completed_master_stereo()
+            .map(|m| m.peak.map(|v| dbfs(v.into()))),
         master_clipped: out
             .progress
-            .completed_master()
-            .is_some_and(|m| m.clipped > 0),
+            .completed_master_stereo()
+            .is_some_and(|m| m.clipped != [0; 2]),
         stems,
         // The shared stale flag says a *newer export* exists. Those reports
         // retire at choose(). A changed mix instead gets a host warning below
@@ -124,45 +137,54 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
     let report = model(s)?;
     let out = &s.output;
     let current = out.stamp.as_ref()?.matches(s);
-    let master = match (out.product, out.progress.completed_master()) {
+    let master = match (out.product, out.progress.completed_master_stereo()) {
         (Product::Stems, _) => "Stems only · no master".to_owned(),
-        (_, None) => "Master peak and clipping not reported".to_owned(),
+        (_, None) => "Master L/R peak and RMS unavailable".to_owned(),
         (_, Some(m)) => {
-            let peak = if m.peak > 0. {
-                format!("peak {:+.2} dBFS", 20. * m.peak.log10())
-            } else {
+            let rms = if m.silent() {
                 "silent".to_owned()
+            } else {
+                let [l, r] = m.rms.map(dbfs);
+                format!("RMS L{l:+.1} R{r:+.1} dBFS")
             };
-            format!("Master {peak} · {} clipped channel samples", m.clipped)
+            let overs = out.progress.completed_master().map_or_else(
+                || "Pre-clamp clipping unavailable".to_owned(),
+                |engine| {
+                    format!(
+                        "{} clipped channel samples before output clamp",
+                        engine.clipped
+                    )
+                },
+            );
+            format!("Master {rms} · {overs}")
         }
     };
-    let names = out.progress.completed_silent_stems();
-    let stems = match (out.product, names) {
+    let files = out.progress.completed_stems();
+    let stems = match (out.product, files) {
         (Product::Mix, _) => "Mix only · no stems".to_owned(),
-        (_, None) => "Stem silence measurement not reported".to_owned(),
-        (_, Some([])) => "No silent stems · measured pre-dither".to_owned(),
-        (_, Some([_])) => "1 silent stem pre-dither · silent files only".to_owned(),
-        (_, Some(names)) => format!(
-            "{} silent stems pre-dither · silent files only",
-            names.len()
-        ),
+        (_, None) => "Stem measurements unavailable".to_owned(),
+        (_, Some(files)) => {
+            let silent = files.iter().filter(|f| f.levels.silent()).count();
+            let over = files.iter().filter(|f| f.levels.clipped != [0; 2]).count();
+            format!(
+                "{} stems · {silent} silent · {over} over 0 dBFS before encoding",
+                files.len()
+            )
+        }
     };
     let status = if !current {
         "Stale report · mix or export settings changed · export again to refresh"
     } else if report.stems.iter().any(|row| row.track_index.is_some()) {
-        "Export complete · click a silent file or press Enter to inspect its track in Arrange"
+        "Export complete · click a stem or press Enter to inspect its track in Arrange"
     } else {
         "Export complete"
     };
-    let missing = if out.product == Product::Mix {
-        "Separate L/R peaks, RMS and invalid sample counts unavailable"
-    } else {
-        "L/R and stem peaks, RMS, stem clipping, invalid counts and silence causes unavailable"
-    };
-    // The default accessible summary counts model rows as all stems and
-    // absent clipping flags as clean. Say exactly what the controller measured.
+    let missing =
+        "Delivered levels before dither · invalid sample counts and silence causes unavailable";
+    // Announce totals for the full set, not just the current page.
     let summary = format!("{status}. {master}. {stems}. {missing}.");
-    let face = ui::report_view(s, cx, s.direction().tokens(), &report, width).label(summary);
+    let line_width = width.max(960.);
+    let face = ui::report_view(s, cx, s.direction().tokens(), &report, line_width).label(summary);
     let u = p.scale;
     let mut body = rune::col().gap(3.).w(width);
     for (key, text, warn) in [
@@ -170,7 +192,9 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
         (
             "export-report-master",
             master.as_str(),
-            report.master_clipped,
+            out.progress
+                .completed_master()
+                .is_some_and(|m| m.clipped > 0),
         ),
         ("export-report-stems", stems.as_str(), false),
         ("export-report-missing", missing, false),
@@ -184,7 +208,7 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
         );
     }
     let mut height = 4. * (18. * u + 3.);
-    let pages = names.unwrap_or_default().len().div_ceil(MAX_MOUNTED);
+    let pages = files.unwrap_or_default().len().div_ceil(MAX_MOUNTED);
     if pages > 1 {
         let page = out.tasks.report_page;
         let mut pager = rune::row().gap(6. * u);
@@ -207,7 +231,9 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
             body.child(pager.child(p.label(format!("{} / {pages}", page + 1), 12., 600., p.dim)));
         height += 32. * u + 3.;
     }
-    let rows = (report.stems.len() + 1) as f32 * 22. + 16.;
+    let rows = (report.stems.len() + 1 + usize::from(report.master_peak_dbfs.is_some())) as f32
+        * 22.
+        + 16.;
     Some((
         body.child(rune::row().size(width, rows).scroll_x().child(face)),
         height + rows,
@@ -215,14 +241,22 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, width: f32) -> 
 }
 
 #[test]
-fn silent_file_targets_use_document_numbers_and_reject_unrecognized_names() {
-    assert_eq!(track_index("03 - Bus - 01.wav", 3), Some(2));
-    for name in [
-        "00 - Lead.wav",
-        "04 - Lead.wav",
-        "Lead.wav",
-        "01 - Lead.mp3",
-    ] {
-        assert_eq!(track_index(name, 3), None);
-    }
+fn a_zero_channel_and_a_quiet_tail_do_not_make_a_silent_stem() {
+    let levels = StereoLevels {
+        frames: 4,
+        peak: [0., 1e-7],
+        rms: [0., 5e-8],
+        clipped: [0; 2],
+    };
+    let StemMeasurement::Measured {
+        peak_dbfs,
+        rms_dbfs,
+    } = measurement(levels)
+    else {
+        panic!("missing stereo levels")
+    };
+    assert_eq!(peak_dbfs[0], f32::NEG_INFINITY);
+    assert_eq!(rms_dbfs[0], f32::NEG_INFINITY);
+    assert!((peak_dbfs[1] + 140.).abs() < 0.001);
+    assert!((rms_dbfs[1] + 146.0206).abs() < 0.001);
 }
