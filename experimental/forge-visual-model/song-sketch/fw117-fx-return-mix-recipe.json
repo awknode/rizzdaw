@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -14.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Chords",
+      "sends": [
+        {
+          "to": "Verb",
+          "db": -18.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "mix",
+      "track": "Bass",
+      "volume_db": -1.5,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Chords",
+      "volume_db": -4.5,
+      "pan": -0.16
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "volume_db": -4.0,
+      "pan": 0.18
+    },
+    {
+      "op": "mix",
+      "track": "Verb",
+      "volume_db": -8.0,
+      "pan": 0.0
+    }
+  ]
+}

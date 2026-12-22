@@ -1,0 +1,351 @@
+{
+  "schema": 1,
+  "evidence": "fw111-120-musician-input",
+  "baseCommit": "5bac293f04e584b692c8bbc87ccaaa8fd04f0cc4",
+  "pendingCliBoundary": {
+    "actionsCatalogExit": 0,
+    "actionsCatalogSha256": "6e21865c87ab19b7b1828276b6f0dcdbc34ed988a26f4025da55667bcd39e1a2",
+    "actionsDiscovered": 26,
+    "blankOpPresent": false,
+    "liveForgeOpPresent": false,
+    "draftPlanExit": 64,
+    "draftPlanError": "invalid_action index0: unknown op \"live_forge\"; see actions"
+  },
+  "singleOriginalRecipe": {
+    "path": "song-sketch/fw111-single-original-live-forge-draft.json",
+    "sha256": "46f6ed47ce9deda3688f48973bfc74752023f42591988c8ee8de48e0a4e90799",
+    "actions": 19,
+    "firstThreeActions": [
+      {
+        "op": "live_forge",
+        "name": "Bass",
+        "preset": "Deep Diction"
+      },
+      {
+        "op": "live_forge",
+        "name": "Chords",
+        "preset": "Pad High Window"
+      },
+      {
+        "op": "live_forge",
+        "name": "Lead",
+        "preset": "Pluck/Keys Porcelain"
+      }
+    ],
+    "bootstrapPresetNamesAreExactFactoryNames": true,
+    "factoryLookupBeyondBootstrap": "none; following forge actions replace full patches with self-contained set/route and omit preset",
+    "portableControlTranscription": {
+      "Bass": {
+        "setCount": 30,
+        "setSha256": "ab76b431dc1ae947f863705d0bfd09fb00fb30b32a993c6402ffde415eb21742",
+        "routeCount": 3,
+        "routeSha256": "05fcdf6936b9f5cc1ac3de542e3788cac88d3573f4c369b832405389719ad28e"
+      },
+      "Chords": {
+        "setCount": 40,
+        "setSha256": "d0aa3ad3b835e761854107b8c04fa2b3cfbaef2b98e9c1dca7ced97b307cf704",
+        "routeCount": 4,
+        "routeSha256": "46e6dc98735886ea510a8509b371a60e100d7079d0c5de12ad17cbc0beb6f624"
+      },
+      "Lead": {
+        "setCount": 26,
+        "setSha256": "a5556888cdcd145c211e2d6f54ce7d5d67d84b9d5c627adc39d789c42f7afa48",
+        "routeCount": 4,
+        "routeSha256": "386fd7448556bb2bc18f0145a865b36ee2cb59f74cdca3e428110dddee25d5c6"
+      }
+    }
+  },
+  "currentEquivalentOnKnownSeedFallback": {
+    "path": "song-sketch/fw111-current-equivalent-recipe.json",
+    "sha256": "f577a10acb7d4bda7f0116bcb1d4057a0a16453f679ea9d3207480d3af974021",
+    "actions": 16,
+    "equalsDraftWithoutFirstThreeLiveForgeActions": true,
+    "inputBlankRevision": "88398bdd06b3401343fa7d57d3ff2cdecab08680bbe5f61c614c6502fecfd96c",
+    "commandsExit": {
+      "plan": 0,
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0,
+      "render": 0
+    },
+    "projectSha256": "101dac12f89e861dfca8c26f27d7099510594d7591f9907cc6573d8005b4c726",
+    "revision": "77272e0c467c4ebe2de320ecfb4b45d60c02da4a997394267b699f19d09a4169",
+    "inspect": {
+      "noteCount": 81,
+      "trackCount": 4,
+      "clipCount": 3,
+      "deviceCount": 1,
+      "warnings": [],
+      "patchSetCounts": {
+        "Bass": 30,
+        "Chords": 40,
+        "Lead": 26
+      },
+      "patchRouteCounts": {
+        "Bass": 3,
+        "Chords": 4,
+        "Lead": 4
+      },
+      "return": "Verb / builtin.reverb / mix100 / volume -8dB",
+      "leadSendDb": -14.0,
+      "chordsSendDb": -18.0,
+      "automation": "Chords forge.filter1.cutoff Hz 650@0, 1400@15360, 900@26880"
+    },
+    "render12Bars": {
+      "sha256": "2e3dd1435c2e042e3bfe0f68134edbdaab6682d9504a831fd134d57e70f8265d",
+      "frames": 1152000,
+      "durationSeconds": 24.0,
+      "peak": 0.08157751709222794,
+      "bars5to7": {
+        "rms": 0.015699866578488205,
+        "peak": 0.0628051683306694
+      },
+      "bar8": {
+        "rms": 0.004648664039173401,
+        "peak": 0.022854022681713104
+      },
+      "bars9to12PostRoll": {
+        "rms": 0.00043233820838656364,
+        "peak": 0.005205819848924875
+      },
+      "lastAbove1e6Seconds": 18.026208333333333,
+      "final500msPeak": 3.149320113961712e-16
+    }
+  },
+  "clipNamingAndNotesContract": {
+    "clipNames": {
+      "Bass": "Bass",
+      "Chords": "Chords",
+      "Lead": "Lead"
+    },
+    "selectorGuidance": "use exact track plus clip name; UUIDs are regenerated with a new blank seed and are not portable",
+    "sparseAnswer": {
+      "Bass": {
+        "count": 37,
+        "sha256": "adaad1d0d5d80ef36384e168b7beb239f5a75042cc725118ab1c465d934926bb",
+        "keys": [
+          28,
+          41
+        ],
+        "lastEndTicks": 25632,
+        "velocityRange": [
+          72,
+          100
+        ],
+        "durationRangeTicks": [
+          192,
+          864
+        ]
+      },
+      "Chords": {
+        "count": 24,
+        "sha256": "f07e9e30ec146c216a71de99ff5fe1b119dbc447e09cdf7185cbf1dbfd79c3b1",
+        "keys": [
+          53,
+          73
+        ],
+        "lastEndTicks": 26784,
+        "velocityRange": [
+          53,
+          67
+        ],
+        "durationRangeTicks": [
+          3744,
+          3744
+        ]
+      },
+      "Lead": {
+        "count": 20,
+        "sha256": "799546e84c1f8574aaeee307b9f5886d3b96f5703a95115f4c48e195c9c6907c",
+        "keys": [
+          67,
+          79
+        ],
+        "lastEndTicks": 26496,
+        "velocityRange": [
+          76,
+          106
+        ],
+        "durationRangeTicks": [
+          307,
+          720
+        ]
+      }
+    },
+    "contrastingChorus": {
+      "Bass": {
+        "count": 44,
+        "sha256": "4cf70b0bb23f7989c430fe1c66008f04451448ef14b4596be830b0fa2e151516",
+        "keys": [
+          29,
+          41
+        ],
+        "lastEndTicks": 27840,
+        "velocityRange": [
+          70,
+          98
+        ],
+        "durationRangeTicks": [
+          192,
+          960
+        ]
+      },
+      "Chords": {
+        "count": 46,
+        "sha256": "1c7b45f9688d41cb7ede7d95bab5d081770be534d27ffaf1a6af892e54b40705",
+        "keys": [
+          53,
+          69
+        ],
+        "lastEndTicks": 28800,
+        "velocityRange": [
+          56,
+          64
+        ],
+        "durationRangeTicks": [
+          720,
+          1920
+        ]
+      },
+      "Lead": {
+        "count": 30,
+        "sha256": "0e5421660a2cf410061c32f1d5b0a1e527fbff85afb90c9b003a76f8304c1ddd",
+        "keys": [
+          69,
+          79
+        ],
+        "lastEndTicks": 28800,
+        "velocityRange": [
+          80,
+          108
+        ],
+        "durationRangeTicks": [
+          307,
+          960
+        ]
+      }
+    }
+  },
+  "verifiedEightBarSections": {
+    "sparseAnswer": {
+      "recipe": "song-sketch/fw107-sparse-chorus-answer-recipe.json",
+      "recipeSha256": "0acd0a668659df43f52c8fe415ec2bafe8241cf9d3d483fbbc8092ebc0855518",
+      "noteCounts": {
+        "Bass": 37,
+        "Chords": 24,
+        "Lead": 20
+      },
+      "totalNotes": 81,
+      "render9Sha256": "8b8b59cb6a2fbfc7ea6dfbc178d212eaba6369b3fd32200d983b214da15b2b46",
+      "bars5to7Rms": 0.015143424169410245,
+      "bar8Rms": 0.004914053536746519,
+      "final500msPeak": 0.0
+    },
+    "contrastingChorus": {
+      "recipe": "song-sketch/fw115-contrasting-chorus-recipe.json",
+      "recipeSha256": "f678bb13107e5563c36f559a2b156ed5e77b786b8922806e3f7dc8ce67967eb9",
+      "noteCounts": {
+        "Bass": 44,
+        "Chords": 46,
+        "Lead": 30
+      },
+      "totalNotes": 120,
+      "commandsExit": {
+        "apply": 0,
+        "validate": 0,
+        "inspect": 0,
+        "render": 0
+      },
+      "projectSha256": "3fd140e63e2e740bbfe09e9c80321b49c49f75f841514bfb21e2d6f144695150",
+      "projectRevision": "a6d6233f152156f440baf2246aad3dbe22978aa615c52f49dd432d92dce588f0",
+      "render12Sha256": "5fd00b8e9c3534e9bcdc1d1854e1679073151157df9bd9855c37790f879576ae",
+      "bars5to7Rms": 0.01978179361494602,
+      "bar8Rms": 0.01389541650059068,
+      "lastAbove1e6Seconds": 18.199083333333334,
+      "final500msPeak": 0.0
+    },
+    "contrastObserved": {
+      "noteTotalRatio": 1.4814814814814814,
+      "bars5to7RmsRatio": 1.3062959469170317,
+      "bar8RmsRatio": 2.8276892786541588,
+      "bars5to7Correlation": 0.34114264155647384,
+      "bar8Correlation": 0.007707313444911376
+    }
+  },
+  "fxReturnMix": {
+    "recipe": "song-sketch/fw117-fx-return-mix-recipe.json",
+    "recipeSha256": "d54e5d295fda2862d49b32625d1feb77411e7bdff5464311b27e83d692a9faa1",
+    "actions": [
+      "add_return Verb reverb",
+      "Lead post send to Verb -14dB",
+      "Chords post send to Verb -18dB",
+      "Bass -1.5dB pan0",
+      "Chords -4.5dB pan-0.16",
+      "Lead -4dB pan+0.18",
+      "Verb -8dB"
+    ],
+    "commandsExit": {
+      "plan": 0,
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0,
+      "render": 0
+    },
+    "projectSha256": "7e65ead0237f7ed913fc1b59e66656425ed7f87398425c5532d6f152fe14b03d",
+    "projectRevision": "2ec2e2461f4d3adfee7d142ab517eaac77437d0fdf389f6452379b2819825a83",
+    "render12Sha256": "626d51aed9a0afd42e1329998d7bc1adc638a872cc492aa809d1e40b3f34f3a5",
+    "fxOverDryBars5to7RmsRatio": 1.0423818453582465,
+    "dryVsFxBars5to7Correlation": 0.9987034009643178,
+    "fxLastAbove1e6Seconds": 18.83825
+  },
+  "chosenEditReversal": {
+    "editRecipe": "song-sketch/fw97-embedded-dark-recipe.json",
+    "reversalRecipe": "song-sketch/fw103-quick-edit-reversal-recipe.json",
+    "commandsExit": {
+      "editApply": 0,
+      "reversalApply": 0
+    },
+    "beforeSha256": "101dac12f89e861dfca8c26f27d7099510594d7591f9907cc6573d8005b4c726",
+    "editedSha256": "073835315570663149e5f729314b3d93f5f1c08f3d3c1134bcd183daf95732ad",
+    "afterSha256": "101dac12f89e861dfca8c26f27d7099510594d7591f9907cc6573d8005b4c726",
+    "cmpExit": 0,
+    "byteIdenticalRecovered": true
+  },
+  "numericRenderCriteria": [
+    {
+      "criterion": "all verified renders finite float WAV data with duration at least 18s and peak below 0.1",
+      "observed": "pass; peaks 0.08157751709222794 sparse+FX, 0.075922891497612 contrasting dry, 0.0749824121594429 contrasting FX"
+    },
+    {
+      "criterion": "contrasting chorus has more notes and measurable energy than sparse answer",
+      "observed": "pass; 120 vs81 notes, bars5-7 RMS ratio1.3062959469170317, bar8 RMS ratio2.8276892786541588"
+    },
+    {
+      "criterion": "sections are nonidentical",
+      "observed": "pass; bars5-7 correlation0.34114264155647384, bar8 correlation0.007707313444911376"
+    },
+    {
+      "criterion": "FX return changes level measurably without replacing dry structure",
+      "observed": "pass; FX/dry bars5-7 RMS ratio1.0423818453582465, correlation0.9987034009643178"
+    },
+    {
+      "criterion": "post-roll decays",
+      "observed": "pass; sparse+FX final500ms peak3.149320113961712e-16, contrasting dry exact0; reverb tail remains nonzero longer at tiny level"
+    }
+  ],
+  "unsupportedOrPendingRecipeInputs": [
+    "op live_forge is not in the current 26-action CLI catalog",
+    "CLI blank command is not present in this checkout",
+    "the pending live_forge field schema is not yet knowable beyond the owner example name/preset",
+    "no current recipe action creates the initial direct live-MIDI marker/slot/backing-media state from a truly blank document",
+    "no current recipe action removes a Return track once add_return has been applied",
+    "no current recipe action changes the pattern bar count or creates additional live MIDI clips"
+  ],
+  "limitations": [
+    "offline numeric evidence only; no acoustic/listening quality claim",
+    "future live_forge draft is exact musician input but cannot execute until the pending CLI command lands",
+    "the two sections are independently verified 8-bar arrangements, not a continuous 16-bar multi-clip arrangement",
+    "no Studio/Rune, engine, CLI, DSP, host or production mutation",
+    "rendered WAVs and .rizz projects are temporary local artifacts and intentionally uncommitted"
+  ]
+}

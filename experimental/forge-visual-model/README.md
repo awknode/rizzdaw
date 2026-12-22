@@ -1838,3 +1838,55 @@ and the recovered project bytes are bit-identical to the pre-edit project.
 Machine-readable command exits, hashes, measurements and limitations are in
 `song-sketch/fw103-110-evidence.json`. Rendered WAVs and `.rizz` projects are
 temporary local artifacts and intentionally uncommitted.
+
+## FW111–120 musician input reduction and current-seed verification
+
+`cargo run --locked --release --example fw111_120_musician_input` validates and
+prints the single original recipe draft, exact clip/follow-up contract, section
+and render evidence, FX/return/mix moves, reversal evidence and replay
+instructions. No engine, CLI, Studio/Rune or production files are changed.
+
+`song-sketch/fw111-single-original-live-forge-draft.json` is the future-oriented
+single original recipe. Its first three actions are exact-factory bootstrap
+equivalents of the owner example: `live_forge` Bass/`Deep Diction`,
+Chords/`Pad High Window` and Lead/`Pluck/Keys Porcelain`. The following `forge`
+actions omit `preset` and replace those bootstraps with the complete original
+self-contained `set`/`route` bodies. Those full control bodies are therefore
+portable inside the recipe; their canonical hashes and counts are recorded in
+`fw111-120-evidence.json`. The current 26-action CLI catalog has neither `blank`
+nor `live_forge`; planning this draft exits64 at index0 with `unknown op
+"live_forge"`. That is a pending-command boundary, not a failure of the musician
+input.
+
+`song-sketch/fw111-current-equivalent-recipe.json` is exactly the draft without
+its first three pending `live_forge` actions. On the known FW93 seed fallback it
+plans/applies/validates/inspects/renders with exit0. The resulting project has
+three direct editable Forge clips, one `Verb` reverb return, 81 notes, no
+warnings and SHA-256
+`101dac12f89e861dfca8c26f27d7099510594d7591f9907cc6573d8005b4c726`.
+
+Follow-up clip edits should use exact track/clip name pairs `Bass`/`Bass`,
+`Chords`/`Chords` and `Lead`/`Lead`; regenerated clip UUIDs are not portable.
+The sparse answer uses Bass37/Chords24/Lead20 notes (81 total). The contrasting
+chorus recipe `fw115-contrasting-chorus-recipe.json` uses Bass44/Chords46/Lead30
+notes (120 total), with explicit clip selectors, higher measured chorus energy
+and bar8 activity. Measured contrast: bars5–7 RMS ratio1.3062959469170317, bar8
+RMS ratio2.8276892786541588 and low section correlations. These are two
+independently verified 8-bar arrangements, not a continuous 16-bar multi-clip
+arrangement.
+
+`fw117-fx-return-mix-recipe.json` uses only currently supported actions:
+`add_return Verb reverb`, post-fader Lead/Chords sends at −14/−18dB, track
+level/pan moves and return level. It plans/applies/validates/renders with
+exit0. FX raises contrasting-chorus bars5–7 RMS by1.0423818453582465 while
+retaining0.9987034009643178 correlation with the dry structure. Twelve-bar
+renders were used for post-roll because the denser chorus and reverb tails do
+not end inside the earlier 9-bar window.
+
+The chosen bass edit reversal was re-verified on the FW111 project: the existing
+dark edit followed by `fw103-quick-edit-reversal-recipe.json` restored project
+bytes bit-exactly (`cmp` exit0). Unsupported/pending inputs are explicitly
+listed in evidence: `blank`, `live_forge`, initial direct live-MIDI creation from
+a truly blank document, return deletion, pattern-bar-count changes and additional
+live-MIDI clip creation. Rendered WAVs and `.rizz` files remain temporary local
+artifacts and are not committed.

@@ -7184,3 +7184,111 @@ fn fw105_110_touch_chorus_relocation_identity_and_reversal_are_exact() {
         evidence["quickEditReversal"]["afterSha256"]
     );
 }
+
+#[test]
+fn fw111_single_recipe_starts_with_live_forge_and_current_fallback_is_exact() {
+    let draft: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw111-single-original-live-forge-draft.json"
+    ))
+    .unwrap();
+    let current: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw111-current-equivalent-recipe.json"
+    ))
+    .unwrap();
+    let actions = draft["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 19);
+    assert_eq!(
+        serde_json::json!(actions[..3]),
+        serde_json::json!([
+            {"op":"live_forge","name":"Bass","preset":"Deep Diction"},
+            {"op":"live_forge","name":"Chords","preset":"Pad High Window"},
+            {"op":"live_forge","name":"Lead","preset":"Pluck/Keys Porcelain"}
+        ])
+    );
+    assert_eq!(current["actions"], serde_json::json!(actions[3..]));
+    let forge: Vec<_> = actions.iter().filter(|a| a["op"] == "forge").collect();
+    assert_eq!(forge.len(), 3);
+    for action in forge {
+        assert!(action.get("preset").is_none());
+        assert!(!action["set"].as_object().unwrap().is_empty());
+        assert!(!action["route"].as_array().unwrap().is_empty());
+    }
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw111-120-evidence.json")).unwrap();
+    assert_eq!(evidence["pendingCliBoundary"]["liveForgeOpPresent"], false);
+    assert_eq!(evidence["pendingCliBoundary"]["draftPlanExit"], 64);
+    assert_eq!(
+        evidence["currentEquivalentOnKnownSeedFallback"]["equalsDraftWithoutFirstThreeLiveForgeActions"],
+        true
+    );
+}
+
+#[test]
+fn fw113_120_clip_contract_sections_fx_reversal_and_criteria_are_exact() {
+    let chorus: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw115-contrasting-chorus-recipe.json"
+    ))
+    .unwrap();
+    let counts: std::collections::BTreeMap<_, _> = chorus["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| {
+            assert_eq!(action["clip"], action["track"]);
+            (
+                action["track"].as_str().unwrap().to_owned(),
+                action["notes"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        std::collections::BTreeMap::from([
+            ("Bass".to_owned(), 44),
+            ("Chords".to_owned(), 46),
+            ("Lead".to_owned(), 30),
+        ])
+    );
+    let fx: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw117-fx-return-mix-recipe.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        fx["actions"][0],
+        serde_json::json!({"op":"add_return","name":"Verb","effect":"reverb"})
+    );
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw111-120-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["clipNamingAndNotesContract"]["clipNames"],
+        serde_json::json!({"Bass":"Bass","Chords":"Chords","Lead":"Lead"})
+    );
+    assert_eq!(
+        evidence["verifiedEightBarSections"]["sparseAnswer"]["totalNotes"],
+        81
+    );
+    assert_eq!(
+        evidence["verifiedEightBarSections"]["contrastingChorus"]["totalNotes"],
+        120
+    );
+    assert_eq!(
+        evidence["verifiedEightBarSections"]["contrastObserved"]["bar8RmsRatio"],
+        2.8276892786541588
+    );
+    assert_eq!(
+        evidence["fxReturnMix"]["fxOverDryBars5to7RmsRatio"],
+        1.0423818453582465
+    );
+    assert_eq!(evidence["chosenEditReversal"]["cmpExit"], 0);
+    assert_eq!(
+        evidence["chosenEditReversal"]["byteIdenticalRecovered"],
+        true
+    );
+    assert!(
+        evidence["unsupportedOrPendingRecipeInputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row.as_str().unwrap().contains("live_forge"))
+    );
+}
