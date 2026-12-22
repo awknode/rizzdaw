@@ -1199,3 +1199,162 @@ fn eq_response_is_exactly_the_supplied_bins() {
     assert!(eq_model(&rt).response.len() >= 2);
     let _ = EQ_MIN_HZ;
 }
+
+// ---------------------------------------------------------------------
+// UIW10: Euclidean ring — REAL compute_euclidean hits, upstream ranges,
+// step toggle, preview/commit intents.
+use crate::workspace_ui::patterns::{PatternAction, PatternIntent, PatternParam, reduce as pat_reduce};
+
+fn pat(rt: &Runtime<Preview>) -> crate::workspace_ui::patterns::PatternModel {
+    rt.state.patterns[0].clone()
+}
+
+#[test]
+fn pattern_hits_are_real_compute_euclidean_output() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let m = pat(&rt);
+    // Independently verify against the real crate: E(3,8) rotation 0.
+    let mut hits = [false; 32];
+    manifold_pack_compose::euclidean_seq::compute_euclidean(8, 3, 0, &mut hits);
+    assert_eq!(&m.hits[..], &hits[..8], "fixture is genuine algorithm output");
+    // E(3,8) is the canonical tresillo: exactly 3 hits in 8 steps.
+    assert_eq!(m.hits.iter().filter(|&&h| h).count(), 3, "pulses exact");
+    assert!(rt.find("wui-pattern-pat-ring").is_some(), "ring renders");
+    // Rotation marker and hit dots draw without fabrication — structural.
+    assert!(rt.find("wui-pattern-pat-arp").is_some(), "supplied arp lane shown");
+}
+
+#[test]
+fn pattern_controls_enforce_upstream_ranges_exactly() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rev = pat(&rt).revision;
+    // Steps 8 -> 9 valid.
+    let intents = pat_reduce(&mut rt.state, PatternAction::Adjust {
+        pattern: "pat".into(), param: PatternParam::Steps, delta: 1, revision: rev,
+    });
+    assert_eq!(intents.len(), 1);
+    assert!(matches!(intents[0], PatternIntent::SetSteps { value: 9, .. }), "{:?}", intents[0]);
+    // Rotation beyond steps-1 refuses (no clamping surprise): rotation 0,
+    // steps 8 — rotation can go to 7 max, so +8 in a row refuses at the top.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let mut rev = pat(&rt).revision;
+    let mut rotations = 0;
+    for _ in 0..20 {
+        let intents = pat_reduce(&mut rt.state, PatternAction::Adjust {
+            pattern: "pat".into(), param: PatternParam::Rotation, delta: 1, revision: rev,
+        });
+        if intents.is_empty() { break; }
+        rotations += 1;
+        // apply like a host
+        rt.state.patterns[0].rotation += 1;
+        rt.state.patterns[0].revision += 1;
+        rev = pat(&rt).revision;
+    }
+    assert_eq!(rotations, 7, "rotation stops at steps-1 = 7, honestly refused past it");
+    assert_eq!(pat(&rt).rotation, 7);
+    // Swing range 50..=75 exact: from 50, delta -1 refuses.
+    let rev = pat(&rt).revision;
+    let intents = pat_reduce(&mut rt.state, PatternAction::Adjust {
+        pattern: "pat".into(), param: PatternParam::Swing, delta: -1, revision: rev,
+    });
+    assert!(intents.is_empty(), "swing below 50 refused, not clamped");
+    // Gate 5..=95.
+    let intents = pat_reduce(&mut rt.state, PatternAction::Adjust {
+        pattern: "pat".into(), param: PatternParam::Gate, delta: 1, revision: rev,
+    });
+    assert_eq!(intents.len(), 1, "gate 80 -> 81 valid");
+    // Pulses cannot exceed steps: pulses 3 of 8 — raise pulses to 8 fine, 9 refuses.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.state.patterns[0].pulses = 8;
+    let rev = pat(&rt).revision;
+    let intents = pat_reduce(&mut rt.state, PatternAction::Adjust {
+        pattern: "pat".into(), param: PatternParam::Pulses, delta: 1, revision: rev,
+    });
+    assert!(intents.is_empty(), "pulses > steps refused");
+}
+
+#[test]
+fn pattern_keyboard_controls_and_step_toggle_through_real_input() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    // Keyboard on the steps control.
+    rt.update(|_s, tx| tx.focus("wui-pattern-pat-ctl-steps", true));
+    rt.frame(0.016);
+    let before = pat(&rt).steps;
+    key(&mut rt, Key::Right);
+    rt.frame(0.016);
+    assert_eq!(pat(&rt).steps, before + 1, "steps increment through host");
+    // Host recomputed hits through the REAL algorithm for the new length.
+    let m = pat(&rt);
+    let mut hits = [false; 32];
+    manifold_pack_compose::euclidean_seq::compute_euclidean(
+        m.steps.into(), m.pulses.into(), m.rotation.into(), &mut hits);
+    assert_eq!(&m.hits[..], &hits[..m.steps as usize], "host hits stay genuine");
+    // Click a ring step toggles exactly that hit.
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rect = rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some("wui-pattern-pat-ring"))
+        .expect("ring").rect;
+    let (cx, cy) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+    // Step 0 at 12 o'clock: radius center-12 above center.
+    let radius = rect[2] / 2.0 - 12.0;
+    let (sx, sy) = (cx, cy - radius);
+    let before_hit = pat(&rt).hits[0];
+    rt.pointer_move(sx, sy);
+    rt.pointer_down(sx, sy);
+    rt.frame(0.016);
+    rt.pointer_up(sx, sy);
+    rt.frame(0.016);
+    assert_eq!(pat(&rt).hits[0], !before_hit, "step 0 toggled by real click");
+    // Exactly one SetHit intent.
+    let hit_intents = rt.state.log.iter().filter(|l| l.contains("SetHit")).count();
+    assert_eq!(hit_intents, 1, "one intent per click");
+}
+
+#[test]
+fn pattern_preview_and_commit_carry_revision_and_refuse_invalid() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    let rev = pat(&rt).revision;
+    let intents = pat_reduce(&mut rt.state, PatternAction::Preview { pattern: "pat".into(), revision: rev });
+    assert_eq!(intents.len(), 1);
+    match &intents[0] {
+        PatternIntent::PreviewPattern { revision, .. } => assert_eq!(*revision, rev),
+        other => panic!("wrong {other:?}"),
+    }
+    let intents = pat_reduce(&mut rt.state, PatternAction::Commit { pattern: "pat".into(), revision: rev });
+    assert!(matches!(intents[0], PatternIntent::CommitPattern { .. }));
+    // Stale revision refuses — commit of unseen truth impossible.
+    let intents = pat_reduce(&mut rt.state, PatternAction::Commit { pattern: "pat".into(), revision: rev + 9 });
+    assert!(intents.is_empty(), "stale commit refused");
+    // Invalid supply (hits/steps mismatch) cannot preview or commit.
+    rt.state.patterns[0].hits.pop();
+    let rev2 = pat(&rt).revision;
+    let intents = pat_reduce(&mut rt.state, PatternAction::Preview { pattern: "pat".into(), revision: rev2 });
+    assert!(intents.is_empty(), "invalid supply cannot preview");
+    let intents = pat_reduce(&mut rt.state, PatternAction::Commit { pattern: "pat".into(), revision: rev2 });
+    assert!(intents.is_empty(), "invalid supply cannot commit");
+    // Invalid supply renders honest keyed state.
+    let mut rt2 = runtime(1.0);
+    rt2.state.patterns[0].hits.clear();
+    rt2.frame(0.016);
+    assert!(rt2.find("wui-pattern-pat-invalid").is_some(), "invalid keyed");
+}
+
+#[test]
+fn pattern_preview_commit_buttons_through_real_clicks() {
+    let mut rt = runtime(1.0);
+    rt.frame(0.016);
+    rt.click("wui-pattern-pat-preview");
+    rt.frame(0.016);
+    rt.click("wui-pattern-pat-commit");
+    rt.frame(0.016);
+    let previews = rt.state.log.iter().filter(|l| l.contains("PreviewPattern")).count();
+    let commits = rt.state.log.iter().filter(|l| l.contains("CommitPattern")).count();
+    assert_eq!((previews, commits), (1, 1), "real clicks emit exactly once: {:?}", rt.state.log);
+}
