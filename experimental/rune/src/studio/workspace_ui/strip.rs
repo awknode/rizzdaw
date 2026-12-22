@@ -38,17 +38,13 @@ fn tab_face<S: Host + 'static>(state: &State, t: Tokens, index: usize, tab: &Tab
                 .fill(t.accent),
         );
     }
-    title_row = title_row.child(
-        text(tab.title.clone())
-            .font(LABEL)
-            .color(if disabled {
-                t.secondary
-            } else if active {
-                t.accent
-            } else {
-                t.text
-            }),
-    );
+    title_row = title_row.child(text(tab.title.clone()).font(LABEL).color(if disabled {
+        t.secondary
+    } else if active {
+        t.accent
+    } else {
+        t.text
+    }));
     let mut face = col()
         .key(key.clone())
         .role("tab")
@@ -89,20 +85,19 @@ fn tab_face<S: Host + 'static>(state: &State, t: Tokens, index: usize, tab: &Tab
     }
     let help = match &tab.disabled {
         Some(reason) => format!("{} — unavailable: {reason}", tab.title),
-        None => format!(
-            "{}. Arrows move between tabs, Enter activates.",
-            tab.title
-        ),
+        None => format!("{}. Arrows move between tabs, Enter activates.", tab.title),
     };
     face = face.help(help);
     // One interaction path for enabled and disabled tabs alike: the
     // reducer is the single honest gate — ClickTab/ActivateFocused move the
     // roving focus (disabled stays discoverable) but never emit activation
     // for an inert tab.
-    let face = t.interactive(face).focus_selected(focused).instant_changes();
+    let face = t
+        .interactive(face)
+        .focus_selected(focused)
+        .instant_changes();
     let tab_key = tab.key.clone();
-    face
-        .on_press(move |s: &mut S| dispatch(s, Action::ClickTab(tab_key.clone())))
+    face.on_press(move |s: &mut S| dispatch(s, Action::ClickTab(tab_key.clone())))
         .on_key_preview(move |s: &mut S, ev, _tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                 return false;
@@ -173,7 +168,9 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
     for (index, tab) in state.tabs.iter().enumerate() {
         strip = strip.child(tab_face::<S>(state, t, index, tab));
     }
-    if let Some(active_key) = state.active.clone() {
+    if S::target_actions()
+        && let Some(active_key) = state.active.clone()
+    {
         if let Some(active) = state.tabs.iter().find(|tb| tb.key == active_key) {
             let mut controls = row().center_y().gap(S1);
             controls = controls.child(state_toggle::<S>(
@@ -197,9 +194,9 @@ pub fn view<S: Host + 'static>(s: &S, t: Tokens) -> El {
                 active.maximized,
                 Action::ToggleMaximize,
             ));
-            strip = strip.child(col().grow(1.0)).child(
-                col().key("wui-active-controls").child(controls),
-            );
+            strip = strip
+                .child(col().grow(1.0))
+                .child(col().key("wui-active-controls").child(controls));
         }
     }
     strip

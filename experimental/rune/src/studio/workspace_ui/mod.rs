@@ -19,6 +19,10 @@ pub use state::{Action, Intent, Menu, MenuItem, State, Tab, reduce};
 
 /// Host surface: state access plus the typed intent sink.
 pub trait Host {
+    /// Hosts with contextual editors can supply their own scoped actions.
+    fn target_actions() -> bool {
+        true
+    }
     fn workspace_ui(&self) -> &State;
     fn workspace_ui_mut(&mut self) -> &mut State;
     fn emit(&mut self, intent: Intent);

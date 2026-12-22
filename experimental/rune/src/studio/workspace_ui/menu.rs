@@ -18,12 +18,7 @@ fn close_and_refocus<S: Host + 'static>(s: &mut S, tx: &mut Tx, trigger: String)
     tx.focus(trigger, false);
 }
 
-fn item_row<S: Host + 'static>(
-    state: &State,
-    t: Tokens,
-    menu_key: &str,
-    index: usize,
-) -> El {
+fn item_row<S: Host + 'static>(state: &State, t: Tokens, menu_key: &str, index: usize) -> El {
     let menu = state
         .menus
         .iter()
@@ -42,17 +37,15 @@ fn item_row<S: Host + 'static>(
         .gap(S2)
         .radius(4.0)
         .fill(if hot { t.raised } else { t.panel })
-        .child(
-            text(item.label.clone()).font(LABEL).color(if item.enabled {
-                t.text
-            } else {
-                t.secondary
-            }),
-        );
+        .child(text(item.label.clone()).font(LABEL).color(if item.enabled {
+            t.text
+        } else {
+            t.secondary
+        }));
     if let Some(hint) = &item.shortcut_hint {
-        item_row = item_row.child(col().grow(1.0)).child(
-            text(hint.clone()).font(CAPTION).color(t.secondary),
-        );
+        item_row = item_row
+            .child(col().grow(1.0))
+            .child(text(hint.clone()).font(CAPTION).color(t.secondary));
     }
     if !item.enabled {
         item_row = item_row.help("Not available right now.".to_owned());
@@ -65,17 +58,15 @@ fn item_row<S: Host + 'static>(
         // through to the dismiss backdrop) yet activation does nothing.
         return interactive.on_press(|_: &mut S| {});
     }
-    interactive
-        .press_on_return()
-        .on_press(move |s: &mut S| {
-            dispatch(
-                s,
-                Action::ClickMenuItem {
-                    menu: menu_owned.clone(),
-                    item: item_owned.clone(),
-                },
-            );
-        })
+    interactive.press_on_return().on_press(move |s: &mut S| {
+        dispatch(
+            s,
+            Action::ClickMenuItem {
+                menu: menu_owned.clone(),
+                item: item_owned.clone(),
+            },
+        );
+    })
 }
 
 /// The anchored dropdown for whichever menu is open, plus its outside-press
@@ -148,10 +139,7 @@ pub fn overlay<S: Host + 'static>(s: &S, t: Tokens) -> El {
                 _ => false,
             }
         });
-    col()
-        .key("wui-menu-layer")
-        .child(backdrop)
-        .child(popup)
+    col().key("wui-menu-layer").child(backdrop).child(popup)
 }
 
 /// The menu bar itself: one trigger per host-supplied menu.
@@ -179,11 +167,11 @@ pub fn bar<S: Host + 'static>(s: &S, t: Tokens) -> El {
             .radius(5.0)
             .border(1.0, if open { t.accent } else { t.stroke })
             .fill(if open { t.raised } else { t.panel })
-            .child(
-                text(menu.label.clone())
-                    .font(LABEL)
-                    .color(if open { t.accent } else { t.text }),
-            );
+            .child(text(menu.label.clone()).font(LABEL).color(if open {
+                t.accent
+            } else {
+                t.text
+            }));
         bar = bar.child(
             t.interactive(face)
                 .press_on_return()

@@ -36,7 +36,12 @@ mod welcome;
 #[cfg(feature = "workspace-experimental")]
 #[path = "../studio/workspace.rs"]
 mod workspace;
+#[cfg(feature = "workspace-experimental")]
+#[path = "../studio/workspace_ui/mod.rs"]
+mod workspace_ui;
 use link::AppPaths;
+#[cfg(feature = "workspace-experimental")]
+use rizzdaw_rune::design;
 type Session = Studio;
 
 #[path = "../studio/art.rs"]
@@ -1549,6 +1554,8 @@ fn main() -> anyhow::Result<()> {
                 s.switch(Page::Devices);
             }),
             ("forge-editor", forge::open_first_editor),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-forge", workspace::capture),
             ("forge-playable", forge::open_first_playable),
             ("forge-filter1", |s| {
                 forge::open_first_editor_filter1(s);

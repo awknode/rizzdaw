@@ -107,7 +107,10 @@ pub enum Action {
     /// Choose the item under the cursor — emits nothing when disabled.
     ActivateMenuItem,
     /// Pointer choice of a specific item.
-    ClickMenuItem { menu: String, item: String },
+    ClickMenuItem {
+        menu: String,
+        item: String,
+    },
 }
 
 /// Typed output intents. Hosts own every consequence.
@@ -126,7 +129,9 @@ fn activate(state: &State, key: &str) -> Option<Intent> {
         // Honest inert: a disabled tab never emits, no matter the input path.
         return None;
     }
-    Some(Intent::ActivateTab { tab: key.to_owned() })
+    Some(Intent::ActivateTab {
+        tab: key.to_owned(),
+    })
 }
 
 pub fn reduce(state: &mut State, action: Action) -> Vec<Intent> {
@@ -134,8 +139,7 @@ pub fn reduce(state: &mut State, action: Action) -> Vec<Intent> {
         Action::MoveFocus(delta) => {
             let count = state.tabs.len();
             if count > 0 {
-                state.focus =
-                    (state.focus as isize + delta).rem_euclid(count as isize) as usize;
+                state.focus = (state.focus as isize + delta).rem_euclid(count as isize) as usize;
             }
             vec![]
         }
@@ -299,7 +303,9 @@ mod tests {
         let intents = reduce(&mut s, Action::ActivateFocused);
         assert_eq!(
             intents,
-            vec![Intent::ActivateTab { tab: "arrangement".to_owned() }]
+            vec![Intent::ActivateTab {
+                tab: "arrangement".to_owned()
+            }]
         );
     }
 
@@ -308,10 +314,15 @@ mod tests {
         let mut s = fixture();
         assert_eq!(
             reduce(&mut s, Action::TogglePin),
-            vec![Intent::TogglePin { tab: "arrangement".to_owned() }]
+            vec![Intent::TogglePin {
+                tab: "arrangement".to_owned()
+            }]
         );
         s.active = None;
-        assert!(reduce(&mut s, Action::ToggleMaximize).is_empty(), "no active tab: no intent");
+        assert!(
+            reduce(&mut s, Action::ToggleMaximize).is_empty(),
+            "no active tab: no intent"
+        );
     }
 
     #[test]
@@ -321,8 +332,15 @@ mod tests {
         assert_eq!(s.open_menu.as_deref(), Some("view"));
         reduce(&mut s, Action::MoveMenuCursor(1));
         assert_eq!(s.menu_cursor, 1);
-        assert!(reduce(&mut s, Action::ActivateMenuItem).is_empty(), "disabled item inert");
-        assert_eq!(s.open_menu.as_deref(), Some("view"), "menu stays open on inert choice");
+        assert!(
+            reduce(&mut s, Action::ActivateMenuItem).is_empty(),
+            "disabled item inert"
+        );
+        assert_eq!(
+            s.open_menu.as_deref(),
+            Some("view"),
+            "menu stays open on inert choice"
+        );
         reduce(&mut s, Action::MoveMenuCursor(1));
         assert_eq!(s.menu_cursor, 0, "cursor wraps");
         let intents = reduce(&mut s, Action::ActivateMenuItem);
@@ -344,10 +362,13 @@ mod tests {
         reduce(&mut s, Action::ClickTab("notes".to_owned()));
         reduce(&mut s, Action::TogglePin);
         reduce(&mut s, Action::ToggleMenu("view".to_owned()));
-        reduce(&mut s, Action::ClickMenuItem {
-            menu: "view".to_owned(),
-            item: "arrangement".to_owned(),
-        });
+        reduce(
+            &mut s,
+            Action::ClickMenuItem {
+                menu: "view".to_owned(),
+                item: "arrangement".to_owned(),
+            },
+        );
         assert_eq!(s.tabs, before, "passive model untouched");
         assert_eq!(s.active, active_before, "active target is host truth");
     }

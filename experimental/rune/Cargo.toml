@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
-workspace-experimental = []
+workspace-experimental = ["dep:rizz-workspace-model"]
 # Private native-instrument experiment. No runtime or script discovery on open.
 manifold-experimental = ["dep:rizz-manifold-instrument", "dep:manifold-pack-compose"]
 # The capture worker is shared with the desktop app through #[path] modules.
@@ -23,6 +23,7 @@ path = "src/bin/manifold_preview.rs"
 required-features = ["manifold-experimental"]
 
 [dependencies]
+rizz-workspace-model = { path = "../workspace-model", optional = true }
 rizz-manifold-instrument = { path = "../manifold-instrument", optional = true }
 manifold-pack-compose = { git = "https://github.com/ShamanicArts/manifold.git", rev = "cc42fb663b94811eea403b369a63cc8c53659d03", default-features = false, optional = true }
 anyhow = "1"

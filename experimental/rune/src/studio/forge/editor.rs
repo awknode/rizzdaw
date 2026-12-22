@@ -1163,7 +1163,7 @@ mod tests {
         rt.pointer_up(x + 64., y);
         rt.settle_all();
         assert!(rt.find("compose-divider").unwrap().0 > x + 30.);
-        rt.click("compose-auto");
+        rt.click("wui-tab-automation");
         rt.settle_all();
         assert!(rt.state.automation_visible());
         assert!(rt.find("automation-panel").is_some());
@@ -1174,7 +1174,7 @@ mod tests {
         assert!(rt.state.forge.editor.is_some());
         rt.click("compose-left");
         rt.settle_all();
-        rt.click("compose-notes");
+        rt.click("wui-tab-notes");
         rt.settle_all();
         assert!(!rt.state.automation_visible());
         for key in ["arrangement", "notes-editor", "forge-editor"] {
