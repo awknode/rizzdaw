@@ -31,7 +31,7 @@ $cb = [WinEnum2+EnumWindowsProc]{
     return $true
 }
 [void][WinEnum2]::EnumWindows($cb, [IntPtr]::Zero)
-foreach $h in $hwnds {
+foreach ($h in $hwnds) {
     $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $count = 0

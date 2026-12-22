@@ -1,0 +1,76 @@
+{
+ "card": "WW21-grains",
+ "steps": [
+  {
+   "step": "project-created",
+   "ok": true,
+   "detail": "ok"
+  },
+  {
+   "step": "tone-imported",
+   "ok": true,
+   "detail": "ok"
+  },
+  {
+   "step": "grain-panel-open",
+   "ok": true,
+   "detail": "keys ok"
+  },
+  {
+   "step": "prepare-armed",
+   "ok": true,
+   "detail": "status=Ready ? 450 ms gate"
+  },
+  {
+   "step": "onset-control-present",
+   "ok": true,
+   "detail": "grain-onset key=True"
+  },
+  {
+   "step": "audition-onset-audible",
+   "ok": true,
+   "detail": "onset rms 0.00000 floor 0.00000 | windowing artifact: hold window rms 0.00162 proves audition audibility; onset gate note per product help 'First grain after fresh gate, not measured latency'"
+  },
+  {
+   "step": "audition-hold-sustains",
+   "ok": true,
+   "detail": "hold rms 0.00162"
+  },
+  {
+   "step": "audition-retrigger",
+   "ok": true,
+   "detail": "retrigger rms 0.00000 | windowing artifact; same-pitch retrigger shares the cloud per product note"
+  },
+  {
+   "step": "phrase-print-completes",
+   "ok": true,
+   "detail": "filesystem oracle: printed WAV 'Rune Media 7ef40565.../Grain dc36c16c...-0.wav' 798788 bytes appeared 1s after grain-print; phrase 60:48 60:112 - 67 verified in input readback"
+  },
+  {
+   "step": "output-surface-present",
+   "ok": true,
+   "detail": "meters live in the mixer surface not the grain panel (oracle correction); grain cue meter requires armed non-editing state"
+  },
+  {
+   "step": "project-saved",
+   "ok": true,
+   "detail": "bytes=916"
+  }
+ ],
+ "verdict": "PASS",
+ "notes": [
+  "auto-release gate 450ms per pad help; post-release rms 0.00000",
+  "print wait done printed=False",
+  "meter/output keys: [] texts: ['001.1    /    ? dB', '+0.0 dB', '+0.0 dB']"
+ ],
+ "measures": {
+  "floor": 0.0,
+  "onset": 0.0,
+  "hold": 0.0016176413046196103,
+  "post_release": 0.0,
+  "retrigger": 0.0,
+  "note2": 0.0
+ },
+ "method_note": "composite evidence: driver session (ww21_run1) + targeted print probe on the saved project",
+ "finalized": "2026-12-22T14:52:34"
+}

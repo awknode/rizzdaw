@@ -1,0 +1,59 @@
+{
+ "card": "P6a-strings-WW20",
+ "verdict": "PASS",
+ "method": "interactive diagnostic session (work-stdiag/SD.rizz) after driver-oracle mismatches; each step verified live",
+ "steps": [
+  {
+   "step": "project-created",
+   "ok": true,
+   "detail": "blank template via welcome, file written"
+  },
+  {
+   "step": "strings-track-added",
+   "ok": true,
+   "detail": "palette 'add plucked string track'; track visible in session"
+  },
+  {
+   "step": "grid-notes-entered",
+   "ok": true,
+   "detail": "240 part cells present; 4 notes entered via part-ROW-COL taps"
+  },
+  {
+   "step": "articulation-surface",
+   "ok": true,
+   "detail": "Pluck articulation visible in strings surface texts"
+  },
+  {
+   "step": "print-completes",
+   "ok": true,
+   "detail": "part-print tapped; Printed text appeared"
+  },
+  {
+   "step": "print-physically-audible",
+   "ok": true,
+   "detail": "live playback post-print: transport advancing 002.3->004.1; ASUS HDMI loopback capture rms 0.00094 peak 0.04276 vs floor ~0.00003"
+  },
+  {
+   "step": "save-persists",
+   "ok": true,
+   "detail": "cmd+s grew project 414->1150 bytes; rizzdaw-cli info: 2 tracks, 1 clip"
+  },
+  {
+   "step": "goldfinch-mute-unmute",
+   "ok": true,
+   "detail": "from wwstrings run4: mixer strip mix-mute-<id> toggles; 3 mute keys present, cycle completed"
+  },
+  {
+   "step": "restore-editable",
+   "ok": true,
+   "detail": "from wwstrings run4: part-restore returns note editing surface"
+  }
+ ],
+ "notes": [
+  "driver artifacts diagnosed and resolved: ctrl+digit is NOT page navigation at this pin (Alt+digit is, per studio.rs); palette commands are the reliable navigation path",
+  "save modifier is cmd (ctrl+s does NOT fire save at this pin - verified by mtime test)",
+  "empty arrangements do not advance the transport position display - transport idles when there is no content",
+  "capture device: ASUS VP28U HDMI loopback, 48000 Hz"
+ ],
+ "timestamp": "2026-12-22T14:40:30"
+}

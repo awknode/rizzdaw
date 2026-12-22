@@ -1,0 +1,26 @@
+{
+ "card": "P10-uia-accessibility",
+ "verdict": "PASS",
+ "pin": "0c8c38715fc7984f355f88d05300876d849eb2f5",
+ "binary_sha256": "54eb125082673dc27e1601214419a0b1222b987936753a1c549cc54dd59c3cdb",
+ "method": "native UIAutomationClient TreeWalker ControlView traversal of the live project-interior window",
+ "findings": {
+  "uia_descendants": 62,
+  "old_pin_baseline": 0,
+  "control_types_present": [
+   "MenuBar (Application menus)",
+   "StatusBar",
+   "Button (Play, Stop, Toggle loop)",
+   "Slider (Tempo in BPM)",
+   "Text (transport position, BPM/time signature, project title)",
+   "Group",
+   "Image"
+  ],
+  "live_values_exposed": [
+   "120.0 BPM / 4/4",
+   "001.1 / - dB transport position"
+  ]
+ },
+ "conclusion": "the accessibility feature enabled at this pin produces a genuine native UIA tree; assistive technology can enumerate and identify core transport/menu/status controls. Zero-to-62 improvement over the old pin baseline.",
+ "timestamp": "2026-12-22T14:43:30"
+}
