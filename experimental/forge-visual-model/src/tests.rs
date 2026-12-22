@@ -810,6 +810,13 @@ fn invalidating_geometry_cache_hits_only_exact_input_keys() {
     assert_eq!(cache.counters().builds, 3);
 
     assert_ne!(f32_input_bits(0.0), f32_input_bits(-0.0));
-    assert_eq!(f32_input_bits(f32::NAN), f32::NAN.to_bits());
+    let plain_nan = f32_input_bits(f32::NAN);
+    let payload_nan = f32_input_bits(f32::from_bits(f32::NAN.to_bits() | 1));
+    assert_ne!(plain_nan, payload_nan);
+    let mut nan_cache = InvalidatingGeometryCache::<u32, usize>::default();
+    nan_cache.get_or_build(plain_nan, || 1);
+    nan_cache.get_or_build(payload_nan, || 2);
+    assert_eq!(nan_cache.counters().builds, 2);
+    assert_eq!(nan_cache.counters().hits, 0);
     assert_eq!(f64_input_bits(0.5), 0.5f64.to_bits());
 }
