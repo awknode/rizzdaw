@@ -48,10 +48,10 @@ impl State {
         self.peeks.get(path).and_then(Option::as_ref)
     }
 
-    /// No metadata work outstanding — captures and tests can rely on this
+    /// No metadata or recovery scan outstanding — captures and tests can rely on this
     /// rather than guessing how many frames the queue needs.
     pub fn idle(&self) -> bool {
-        self.queue.is_empty()
+        self.queue.is_empty() && self.scan.is_none()
     }
 
     /// One decode per tick: the UI stays live while a long list fills in.

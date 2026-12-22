@@ -345,6 +345,9 @@ impl Studio {
                     self.layout.recents.record(&path);
                 }
                 self.layout.mark();
+                // Recovery discovery on next launch starts from these paths.
+                // Don't leave a newly opened project behind the layout debounce.
+                self.layout.flush(&self.paths.local);
                 crate::apply_pending_template(self);
                 tx.focus("arrangement", false);
                 tx.instant();
@@ -648,6 +651,7 @@ fn publish_as(s: &mut Studio, tx: &mut Tx, path: &Path, continuing: bool) -> boo
             s.target = target;
             s.layout.recents.record(path);
             s.layout.mark();
+            s.layout.flush(&s.paths.local);
             s.notice = format!("Saved {}", path.display());
             // Cancel, failure or outstanding changes leave the decision open.
             if continuing

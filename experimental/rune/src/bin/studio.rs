@@ -930,6 +930,11 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         tx.invalidate_memos_by_prefix("welcome-screen");
         finished = true;
     }
+    // The Welcome scan covers recent sources independently of the current
+    // document. Harvest it even when transport and input are idle.
+    if s.welcome.as_ref().is_some_and(|w| !w.idle()) {
+        tx.wake_after(std::time::Duration::from_millis(150));
+    }
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
         s.notice = message;
         finished = true;
@@ -1589,6 +1594,7 @@ fn main() -> anyhow::Result<()> {
     if !demo_boot && path.is_file() {
         state.layout.recents.record(&path);
         state.layout.mark();
+        state.layout.flush(&state.paths.local);
     }
 
     // Opt-in verification hook: start playback as soon as the event loop runs.
