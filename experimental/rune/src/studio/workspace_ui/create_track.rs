@@ -61,6 +61,9 @@ pub enum CreateTrackAction {
     Open { strip: String },
     Close { strip: String },
     CursorKey { strip: String, dir: i32, revision: u64 },
+    /// Window paging — clamps at bounds, never wraps: paging past the end
+    /// lands on the last row rather than cycling back to the top.
+    PageKey { strip: String, dir: i32, revision: u64 },
     /// Confirm the kind under the cursor.
     Confirm { strip: String, revision: u64, invocation: u64 },
     /// Pointer selection of an exact kind.
@@ -114,6 +117,16 @@ pub fn reduce<S: CreateTrackHost>(s: &mut S, action: CreateTrackAction) -> Vec<C
             let n = model.kinds.len() as i32;
             let ui = s.create_track_ui_mut();
             ui.cursor = (ui.cursor as i32 + dir).rem_euclid(n) as usize;
+            vec![]
+        }
+        CreateTrackAction::PageKey { strip, dir, revision } => {
+            let Some(model) = s.create_track_model(&strip) else { return vec![] };
+            if model.revision != revision || model.kinds.is_empty() {
+                return vec![];
+            }
+            let n = model.kinds.len() as i32;
+            let ui = s.create_track_ui_mut();
+            ui.cursor = (ui.cursor as i32 + dir).clamp(0, n - 1) as usize;
             vec![]
         }
         CreateTrackAction::Confirm { strip, revision, invocation } => {
@@ -248,6 +261,14 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
                         dispatch_create_track(s, CreateTrackAction::CursorKey { strip: ckey3.clone(), dir: -1, revision: live });
                         true
                     }
+                    Key::PageDown => {
+                        dispatch_create_track(s, CreateTrackAction::PageKey { strip: ckey3.clone(), dir: 6, revision: live });
+                        true
+                    }
+                    Key::PageUp => {
+                        dispatch_create_track(s, CreateTrackAction::PageKey { strip: ckey3.clone(), dir: -6, revision: live });
+                        true
+                    }
                     Key::Enter => {
                         dispatch_create_track(s, CreateTrackAction::Confirm { strip: ckey3.clone(), revision: live, invocation: inv });
                         tx.focus(&invoker2, true);
@@ -284,11 +305,29 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
             (start, MAX_VISIBLE_KINDS)
         };
         if wstart > 0 {
+            // UIW68: pointer windowing — the count row is also the
+            // previous-window control. Keyboard users window through the
+            // cursor; pointer users were stranded without this.
+            let ckey_up = model.key.clone();
             list = list.child(
-                text(format!("{wstart} more above"))
-                    .font(CAPTION)
-                    .color(t.secondary)
-                    .key(format!("{key}-above")),
+                row()
+                    .key(format!("{key}-above"))
+                    .focusable(true)
+                    .role("button")
+                    .label(format!("show {wstart} more above"))
+                    .child(
+                        text(format!("{wstart} more above"))
+                            .font(CAPTION)
+                            .color(t.accent)
+                            .key(format!("{key}-above-label")),
+                    )
+                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                        let live = match s.create_track_model(&ckey_up) {
+                            Some(m) => m.revision,
+                            None => return,
+                        };
+                        dispatch_create_track(s, CreateTrackAction::PageKey { strip: ckey_up.clone(), dir: -(wlen as i32), revision: live });
+                    }),
             );
         }
         for (i, kind) in model.kinds.iter().enumerate().skip(wstart).take(wlen) {
@@ -335,11 +374,26 @@ pub fn view<S: CreateTrackHost + 'static>(_s: &S, _cx: &mut Cx<S>, t: Tokens, mo
         }
         let below = total.saturating_sub(wstart + wlen);
         if below > 0 {
+            let ckey_dn = model.key.clone();
             list = list.child(
-                text(format!("{below} more below — keep moving"))
-                    .font(CAPTION)
-                    .color(t.secondary)
-                    .key(format!("{key}-below")),
+                row()
+                    .key(format!("{key}-below"))
+                    .focusable(true)
+                    .role("button")
+                    .label(format!("show {below} more below"))
+                    .child(
+                        text(format!("{below} more below"))
+                            .font(CAPTION)
+                            .color(t.accent)
+                            .key(format!("{key}-below-label")),
+                    )
+                    .on_press(move |s: &mut S, _tx: &mut rune::Tx| {
+                        let live = match s.create_track_model(&ckey_dn) {
+                            Some(m) => m.revision,
+                            None => return,
+                        };
+                        dispatch_create_track(s, CreateTrackAction::PageKey { strip: ckey_dn.clone(), dir: wlen as i32, revision: live });
+                    }),
             );
         }
         panel = panel.child(list);

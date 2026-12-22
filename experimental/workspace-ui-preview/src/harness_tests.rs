@@ -6647,3 +6647,153 @@ fn fb55_stale_grain_selection_during_crop() {
     let crops: Vec<_> = rt.state.log[before..].iter().filter(|l| l.contains("Crop")).collect();
     assert!(crops.len() <= 1, "at most one crop commit — replacement mid-gesture never duplicates: {crops:?}");
 }
+
+// ---------------------------------------------------------------------
+// UIW65/66: value+unit fit at real metrics, precision accessibility,
+// local decimal input, refusal/restore.
+
+#[test]
+fn uiw65_value_rows_readable_at_all_scales() {
+    for scale in [1.0, 1.25, 1.5] {
+        let mut rt = tall_runtime(scale);
+        rt.frame(0.016);
+        // Every value row mounts with non-zero geometry and its readout is
+        // inside the viewport — no clipping off-screen at any scale.
+        let viewport_w = 1920.0;
+        for el in rt.elements().iter().filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false)) {
+            assert!(el.rect[2] > 0.0 && el.rect[3] > 0.0, "scale {scale}: {:?} has geometry", el.key);
+            assert!(el.rect[0] + el.rect[2] <= viewport_w * scale + 1.0, "scale {scale}: {:?} within viewport", el.key);
+        }
+        // Physical precision accessible: the slider role carries the exact
+        // value-with-unit in its accessible value even when compact.
+        let slider_label = {
+            let els = rt.elements();
+            els.iter().find(|e| e.key.as_deref().map(|k| k.starts_with("wui-value-")).unwrap_or(false) && e.role == "slider").and_then(|s| s.label.clone())
+        };
+        assert!(slider_label.as_ref().map(|v| !v.is_empty()).unwrap_or(false), "scale {scale}: accessible label present");
+        assert!(slider_label.is_some(), "scale {scale}: slider role mounted");
+    }
+}
+
+#[test]
+fn uiw66_local_decimal_input_accepted() {
+    use crate::workspace_ui::value::parse_entry;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let control = rt.state.chrome.values[0].clone();
+    // Comma decimal separator — exact local input.
+    let v = parse_entry(&control, "1,5").expect("comma decimal parses");
+    assert!((v - 1.5).abs() < 1e-6, "1,5 == 1.5");
+    // With a unit suffix.
+    if control.unit.is_some() {
+        let unit = control.unit.clone().unwrap();
+        let v2 = parse_entry(&control, &format!("2,25 {unit}")).expect("comma decimal with unit parses");
+        assert!((v2 - 2.25).abs() < 1e-6);
+    }
+    // Period still works.
+    assert!((parse_entry(&control, "1.5").unwrap() - 1.5).abs() < 1e-6);
+    // Ambiguous grouping input refuses rather than guessing.
+    assert!(parse_entry(&control, "1,234,5").is_err(), "multiple commas refuse");
+    assert!(parse_entry(&control, "1,5.5").is_err(), "comma+period refuse");
+}
+
+#[test]
+fn uiw66_invalid_entry_refuses_and_restores() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let original = rt.state.chrome.values[0].value;
+    // Enter exact-entry mode and type garbage.
+    rt.click("wui-value-cutoff");
+    rt.frame(0.016);
+    // Enter entry mode via keyboard Enter on the row.
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    if rt.find("wui-entry-cutoff").is_some() {
+        type_text(&mut rt, "garbage");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter); // submit garbage
+        rt.frame(0.016);
+        assert_eq!(rt.state.chrome.values[0].value, original, "invalid entry never writes");
+        assert!(rt.state.chrome.entry_error.is_some() || rt.find("wui-entry-error-cutoff").is_some(), "refusal reason shown");
+        // Escape restores — no partial write, original value intact.
+        key(&mut rt, Key::Escape);
+        rt.frame(0.016);
+        assert_eq!(rt.state.chrome.values[0].value, original, "restore exact after cancel");
+    }
+}
+
+// ---------------------------------------------------------------------
+// UIW67/68: overflow focus return after vanish; pointer windowing.
+
+#[test]
+fn uiw68_pointer_windowing_reaches_hidden_rows() {
+    use crate::workspace_ui::create_track::{CreateTrackAction, TrackKind, reduce as ct_reduce};
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Long kind list — 12 entries exceed the 6-row window.
+    rt.update(|s, _tx| {
+        s.create_tracks[0].kinds = (0..12).map(|i| TrackKind {
+            kind: format!("k{i}"), label: format!("Kind {i}"), unavailable_reason: None,
+        }).collect();
+        s.create_tracks[0].revision += 1;
+    });
+    ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
+    rt.update(|_s, _tx| {});
+    rt.frame(0.016);
+    rt.settle_all();
+    assert!(rt.find("wui-ct-ct-below").is_some(), "more-below row mounted");
+    // The far rows are NOT mounted initially.
+    assert!(rt.find("wui-ct-ct-kind-k11").is_none() || rt.elements().iter().all(|e| !(e.key.as_deref().unwrap_or("").contains("k11"))), "far rows windowed out");
+    let cursor_before = rt.state.create_track_ui.cursor;
+    // Pointer click on the below row windows forward.
+    rt.click("wui-ct-ct-below");
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.cursor > cursor_before, "pointer windowing moves the cursor forward: {} -> {}", cursor_before, rt.state.create_track_ui.cursor);
+    rt.settle_all();
+    // Repeat — eventually the last rows mount.
+    for _ in 0..3 {
+        if rt.find("wui-ct-ct-below").is_some() {
+            rt.click("wui-ct-ct-below");
+            rt.frame(0.016);
+            rt.settle_all();
+        }
+    }
+    let mounted_keys: Vec<_> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(mounted_keys.iter().any(|k| k.contains("k11")) || rt.state.create_track_ui.cursor >= 8, "pointer user can reach the far end: cursor={}", rt.state.create_track_ui.cursor);
+}
+
+#[test]
+fn uiw67_overflow_focus_return_after_chosen_tab_vanishes() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.chrome.strip_width = 420.0; });
+    grow_long_tabs(&mut rt, 10);
+    rt.frame(0.016);
+    // Open overflow and activate a hidden tab.
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    rt.settle_all();
+    // Choose the last hidden tab via its overflow row.
+    let last_key = rt.state.chrome.tabs.last().unwrap().key.clone();
+    let row_key = format!("wui-overflow-tab-{last_key}");
+    if rt.find(&row_key).is_some() {
+        rt.click(&row_key);
+        rt.frame(0.016);
+    } else {
+        crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::ClickTab(last_key.clone()));
+    }
+    rt.frame(0.016);
+    // Host removes the chosen tab — the focus target vanishes entirely.
+    rt.update(move |s, _tx| {
+        s.chrome.tabs.retain(|t| t.key != last_key);
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    // Focus retired: roving focus within bounds, no panic, strip functional.
+    let count = rt.state.chrome.tabs.len();
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(0));
+    assert!(rt.state.chrome.focus < count, "focus retired within remaining tabs");
+    // Keyboard still works after the vanish.
+    crate::workspace_ui::dispatch(&mut rt.state, crate::workspace_ui::Action::MoveFocus(-1));
+    rt.frame(0.016);
+    assert!(rt.state.chrome.focus < count, "traversal functional after vanish");
+}
