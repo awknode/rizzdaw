@@ -66,7 +66,7 @@ pub fn view<S: Host + 'static>(s: &S, cx: &mut Cx<S>, t: Tokens, compact: bool) 
                             );
                         }
                         root = root.child(commit_row::<S>(state, t));
-                        root = root.child(waveform_section::<S>(state, t));
+                        root = root.child(waveform_section::<S>(s, state, t));
                         root = root.child(feedback_strip(state, t));
                     } else {
                         root = root.child(inert_panel::<S>(state, t, instance.health.clone()));
@@ -876,7 +876,7 @@ fn reading_color(t: Tokens, supplied: bool) -> Color {
 /// `+`/`-` zoom. With no supplied data the honest empty state renders;
 /// nothing is ever fabricated. All values are display-only development
 /// fixture content in this harness.
-fn waveform_section<S: Host + 'static>(state: &State, t: Tokens) -> El {
+fn waveform_section<S: Host + 'static>(s: &S, state: &State, t: Tokens) -> El {
     let editor = state.editor.as_ref().expect("waveform needs a session");
     let Some(wave) = editor.waveform.as_ref() else {
         return col()
@@ -932,7 +932,16 @@ fn waveform_section<S: Host + 'static>(state: &State, t: Tokens) -> El {
         .label("Waveform region navigation — development fixture data")
         .gap(S1)
         .child(
-            text("GENERATED FIXTURE — data-only, no audio").font(CAPTION).color(t.warning),
+            // U-D: the fixture label is honest in both directions — it shows
+            // only while the host is actually unconnected. A connected host
+            // supplying real sample data never gets lied to.
+            text(if s.development_fixture() {
+                "GENERATED FIXTURE — data-only, no audio"
+            } else {
+                "data-only view — no audio playback in this panel"
+            })
+            .font(CAPTION)
+            .color(if s.development_fixture() { t.warning } else { t.secondary }),
         )
         .child(
             canvas(shape.view_box(width, height))

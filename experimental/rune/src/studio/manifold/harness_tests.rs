@@ -800,6 +800,66 @@ fn inert_panel_offers_actionable_navigation_and_copy() {
     );
 }
 
+
+#[test]
+fn connected_host_never_sees_fixture_labels() {
+    struct Connected(Preview);
+    impl crate::manifold::Host for Connected {
+        fn manifold(&self) -> &State {
+            &self.0.manifold
+        }
+        fn manifold_mut(&mut self) -> &mut State {
+            &mut self.0.manifold
+        }
+        fn emit(&mut self, intent: crate::manifold::Intent) {
+            self.0.emit(intent);
+        }
+        fn development_fixture(&self) -> bool {
+            false
+        }
+    }
+    impl crate::manifold::grid::GridHost for Connected {
+        fn grid(&self, param: &str) -> Option<&crate::manifold::grid::RangeGrid> {
+            self.0.grid(param)
+        }
+        fn grid_mut(&mut self, param: &str) -> Option<&mut crate::manifold::grid::RangeGrid> {
+            self.0.grid_mut(param)
+        }
+        fn record_batch(&mut self, batch: crate::manifold::grid::Batch) {
+            self.0.record_batch(batch);
+        }
+        fn grid_development_fixture(&self) -> bool {
+            false
+        }
+    }
+    fn connected_view(s: &Connected, cx: &mut rune::Cx<Connected>) -> El {
+        let t = s.0.direction.tokens();
+        let mut root = col().key("connected-preview");
+        root = root.child(crate::manifold::panel::view(s, cx, t, false));
+        root = root.child(crate::manifold::grid::grid_view(s, cx, t, "decay"));
+        root
+    }
+    use crate::manifold::State;
+    use rune::{El, col};
+    let mut rt = Runtime::new(
+        Connected(Preview::default()),
+        connected_view,
+        (1920., 1080.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.016);
+    let fixture_texts: Vec<String> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .filter(|t| t.contains("FIXTURE"))
+        .collect();
+    assert!(
+        fixture_texts.is_empty(),
+        "connected host sees zero fixture labels: {fixture_texts:?}"
+    );
+}
+
 #[test]
 fn waveform_renders_supplied_data_and_keyboard_navigates() {
     let mut rt = runtime();
