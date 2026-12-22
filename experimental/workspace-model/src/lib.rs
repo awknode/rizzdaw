@@ -18,6 +18,10 @@ pub const MAX_DEPTH: usize = 8;
 pub const MAX_PANELS: usize = 64;
 /// Maximum number of floating roots in addition to the main window root.
 pub const MAX_FLOATING_ROOTS: usize = 8;
+/// Maximum number of legacy per-panel floating hints accepted by the pure
+/// reconciliation helper. Duplicate hints are suppressed, not allowed to be
+/// unbounded input.
+pub const MAX_LEGACY_FLOATING_HINTS: usize = 2 * MAX_PANELS;
 /// Uniform hit-test thickness used for returned splitter rectangles.
 ///
 /// Splitter rectangles are centered on the mathematical partition and overlap
@@ -802,6 +806,234 @@ pub fn choose_grid_shape(tile_count: usize, available_size: Size) -> Option<Grid
         }
     }
     best.map(|(_, columns, rows)| GridShape { rows, columns })
+}
+
+/// Host-supplied legacy migration hint that used to mean “open this panel in
+/// its own floating window.” It is not authoritative once workspace topology
+/// has been decoded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegacyFloatingPanelHint {
+    pub panel: PanelId,
+    pub legacy_window: Option<WindowId>,
+    pub rect: Rect,
+    pub monitor_key: Option<String>,
+}
+
+/// Why a legacy per-panel floating hint must not launch another window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum FloatingHintSuppressionReason {
+    OwnedByAuthoritativeWorkspace,
+    RepeatedLegacyHint,
+}
+
+/// Suppressed legacy hint and, when applicable, the authoritative owner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuppressedFloatingHint {
+    pub hint: LegacyFloatingPanelHint,
+    pub reason: FloatingHintSuppressionReason,
+    pub authoritative_window: Option<WindowId>,
+    pub authoritative_group: Option<GroupId>,
+}
+
+/// Exactly one launch required for an authoritative floating root, regardless
+/// of how many legacy per-panel hints reference its members.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthoritativeFloatingLaunch {
+    pub window: WindowId,
+    pub root_group: GroupId,
+    pub rect: Rect,
+    pub panels: Vec<PanelId>,
+}
+
+/// A visible authoritative tab group containing at least two distinct panels
+/// that also have legacy separate-floating hints. Member order is authoritative
+/// tab order, not hint order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JoinedHintedTabGroup {
+    pub window: WindowId,
+    pub group: GroupId,
+    pub hinted_members: Vec<PanelId>,
+}
+
+/// Deterministic reconciliation of authoritative topology with legacy hints.
+/// `preserved_hints` are panels not owned by the workspace and remain in input
+/// order for host migration.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FloatingHintReconciliation {
+    pub authoritative_launches: Vec<AuthoritativeFloatingLaunch>,
+    pub joined_hinted_groups: Vec<JoinedHintedTabGroup>,
+    pub suppressed_hints: Vec<SuppressedFloatingHint>,
+    pub preserved_hints: Vec<LegacyFloatingPanelHint>,
+}
+
+/// Legacy floating-hint reconciliation boundary failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FloatingHintReconcileError {
+    TooManyHints { count: usize },
+}
+
+impl fmt::Display for FloatingHintReconcileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyHints { count } => write!(
+                f,
+                "received {count} legacy floating hints, above {MAX_LEGACY_FLOATING_HINTS}"
+            ),
+        }
+    }
+}
+
+impl Error for FloatingHintReconcileError {}
+
+#[derive(Clone, Copy, Debug)]
+struct AuthoritativePanelOwner {
+    window: Option<WindowId>,
+    group: Option<GroupId>,
+}
+
+fn authoritative_panel_owner(
+    workspace: &Workspace,
+    panel: PanelId,
+) -> Option<AuthoritativePanelOwner> {
+    if let Some(group) = group_containing_panel_in_node(workspace.main(), panel) {
+        return Some(AuthoritativePanelOwner {
+            window: Some(WindowId::MAIN),
+            group: Some(group),
+        });
+    }
+    for floating in workspace.floats() {
+        if let Some(group) = group_containing_panel_in_node(&floating.root, panel) {
+            return Some(AuthoritativePanelOwner {
+                window: Some(floating.window),
+                group: Some(group),
+            });
+        }
+    }
+    for item in workspace.closed_items() {
+        match item {
+            ClosedItem::Panel(closed_panel) if *closed_panel == panel => {
+                return Some(AuthoritativePanelOwner {
+                    window: None,
+                    group: None,
+                });
+            }
+            ClosedItem::Group(node) => {
+                if let Some(group) = group_containing_panel_in_node(node, panel) {
+                    return Some(AuthoritativePanelOwner {
+                        window: None,
+                        group: Some(group),
+                    });
+                }
+            }
+            ClosedItem::Panel(_) => {}
+        }
+    }
+    None
+}
+
+fn collect_joined_hinted_groups(
+    node: &LayoutNode,
+    window: WindowId,
+    hinted: &BTreeSet<PanelId>,
+    output: &mut Vec<JoinedHintedTabGroup>,
+) {
+    match node {
+        LayoutNode::Tabs(group) => {
+            let members = group
+                .members
+                .iter()
+                .copied()
+                .filter(|panel| hinted.contains(panel))
+                .collect::<Vec<_>>();
+            if members.len() > 1 {
+                output.push(JoinedHintedTabGroup {
+                    window,
+                    group: group.id,
+                    hinted_members: members,
+                });
+            }
+        }
+        LayoutNode::Split(group) => {
+            collect_joined_hinted_groups(&group.first, window, hinted, output);
+            collect_joined_hinted_groups(&group.second, window, hinted, output);
+        }
+    }
+}
+
+/// Reconcile authoritative decoded topology with legacy per-panel floating
+/// hints. Workspace ownership always wins: hints for panels already visible or
+/// closed in the workspace are suppressed, repeated hints are suppressed once,
+/// and only panels absent from the workspace are preserved for host migration.
+/// Every authoritative floating root produces exactly one launch record, so a
+/// joined Mixer+Devices tab cannot become two floating windows.
+pub fn reconcile_legacy_floating_hints(
+    workspace: &Workspace,
+    hints: &[LegacyFloatingPanelHint],
+) -> Result<FloatingHintReconciliation, FloatingHintReconcileError> {
+    if hints.len() > MAX_LEGACY_FLOATING_HINTS {
+        return Err(FloatingHintReconcileError::TooManyHints { count: hints.len() });
+    }
+
+    let mut result = FloatingHintReconciliation {
+        authoritative_launches: workspace
+            .floats()
+            .iter()
+            .map(|floating| {
+                let mut panels = BTreeSet::new();
+                collect_panels_in_node(&floating.root, &mut panels);
+                AuthoritativeFloatingLaunch {
+                    window: floating.window,
+                    root_group: floating.root.group_id(),
+                    rect: floating.rect,
+                    panels: panels.into_iter().collect(),
+                }
+            })
+            .collect(),
+        joined_hinted_groups: Vec::new(),
+        suppressed_hints: Vec::new(),
+        preserved_hints: Vec::new(),
+    };
+
+    let unique_hinted = hints.iter().map(|hint| hint.panel).collect::<BTreeSet<_>>();
+    collect_joined_hinted_groups(
+        workspace.main(),
+        WindowId::MAIN,
+        &unique_hinted,
+        &mut result.joined_hinted_groups,
+    );
+    for floating in workspace.floats() {
+        collect_joined_hinted_groups(
+            &floating.root,
+            floating.window,
+            &unique_hinted,
+            &mut result.joined_hinted_groups,
+        );
+    }
+
+    let mut seen = BTreeSet::new();
+    for hint in hints {
+        if !seen.insert(hint.panel) {
+            result.suppressed_hints.push(SuppressedFloatingHint {
+                hint: hint.clone(),
+                reason: FloatingHintSuppressionReason::RepeatedLegacyHint,
+                authoritative_window: None,
+                authoritative_group: None,
+            });
+            continue;
+        }
+        if let Some(owner) = authoritative_panel_owner(workspace, hint.panel) {
+            result.suppressed_hints.push(SuppressedFloatingHint {
+                hint: hint.clone(),
+                reason: FloatingHintSuppressionReason::OwnedByAuthoritativeWorkspace,
+                authoritative_window: owner.window,
+                authoritative_group: owner.group,
+            });
+        } else {
+            result.preserved_hints.push(hint.clone());
+        }
+    }
+
+    Ok(result)
 }
 
 /// Workspace topology: one main root plus bounded floating roots. Collapsed
