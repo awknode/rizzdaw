@@ -155,6 +155,14 @@ pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &m
 
 /// Reopen panels that were floating when the app last quit. Runs once from poll.
 pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
+    restore_floats_with(s, tx, || {
+        std::env::args().skip(1).any(|a| a.starts_with("--"))
+    });
+}
+
+fn restore_floats_with(s: &mut Studio, tx: &mut Tx, suppressed: fn() -> bool) {
+    #[cfg(feature = "workspace-experimental")]
+    let group_ratio = group::take_restore(s);
     #[cfg(feature = "workspace-experimental")]
     group::reconcile(s);
     if s.layout.floats_restored {
@@ -165,7 +173,12 @@ pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
     // harnesses (`--script` / `--window-script` overflow the harness), so
     // tooling invocations — anything carrying a `--flag` — skip restoration.
     // Normal launches never pass flags beyond the project path.
-    if std::env::args().skip(1).any(|a| a.starts_with("--")) {
+    if suppressed() {
+        #[cfg(feature = "workspace-experimental")]
+        if group_ratio.is_some() {
+            // No host will own the restored Mixer or its poll in this run.
+            s.layout.float_mixer = false;
+        }
         return;
     }
     for panel in Panel::all() {
@@ -177,6 +190,12 @@ pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
             // float() re-reads the flag and only focuses, so clear first.
             panel.set_floated(s, false);
             float(s, panel, tx);
+            #[cfg(feature = "workspace-experimental")]
+            if panel == Panel::Mixer
+                && let Some(ratio) = group_ratio
+            {
+                group::restore(s, ratio);
+            }
         }
     }
 }

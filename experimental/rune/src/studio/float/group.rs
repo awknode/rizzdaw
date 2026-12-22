@@ -13,11 +13,41 @@ use split::{Geometry, Split};
 pub(crate) struct GroupState {
     split: Option<Split>,
     revision: u64,
+    pending_ratio: Option<u16>,
 }
 
 impl GroupState {
+    pub(crate) fn saved_ratio(&self) -> Option<u16> {
+        self.split.as_ref()?.committed_ratio()
+    }
+
+    /// Startup intent only. It does not detach Devices or open a window.
+    pub(crate) fn request_restore(&mut self, ratio: u16) {
+        self.pending_ratio = (1..10_000).contains(&ratio).then_some(ratio);
+    }
+
     pub(super) fn joined(&self) -> bool {
         self.split.is_some()
+    }
+}
+
+/// Consume before suppression and reconciliation: an existing or failed
+/// host must never make a startup request eligible on a subsequent poll.
+pub(super) fn take_restore(s: &mut Studio) -> Option<u16> {
+    let ratio = s.float_group.pending_ratio.take()?;
+    (s.layout.float_mixer
+        && !Panel::Devices.floated(s)
+        && !s.float_handles.contains_key(Panel::Mixer.key())
+        && !s.float_handles.contains_key(Panel::Devices.key()))
+    .then_some(ratio)
+}
+
+pub(super) fn restore(s: &mut Studio, ratio: u16) {
+    if s.float_handles
+        .get(Panel::Mixer.key())
+        .is_some_and(|handle| !handle.is_closed())
+    {
+        join(s, Split::with_ratio(ratio));
     }
 }
 
@@ -167,10 +197,14 @@ fn add_devices(s: &mut Studio, tx: &mut Tx) {
         super::float(s, Panel::Devices, tx);
         return;
     }
-    release_devices(s);
-    s.float_group.split = Some(Split::default());
-    s.float_group.revision += 1;
+    join(s, Split::default());
     tx.focus_when_shown("float-divider", true);
+}
+
+fn join(s: &mut Studio, split: Split) {
+    release_devices(s);
+    s.float_group.split = Some(split);
+    s.float_group.revision += 1;
 }
 
 pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
@@ -375,6 +409,77 @@ mod tests {
         rt.update(|s, tx| float(s, panel, tx));
         rt.frame(0.016);
         rt.state.float_handles[panel.key()].key().to_owned()
+    }
+
+    #[test]
+    fn startup_restores_one_group_and_close_consumes_it_permanently() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        rt.update(|s, tx| {
+            s.layout.float_mixer = true;
+            s.float_group.request_restore(6137);
+            assert_eq!(s.float_group.saved_ratio(), None);
+            assert!(!Panel::Devices.floated(s));
+            super::super::restore_floats_with(s, tx, || false);
+        });
+        rt.frame(0.016);
+        let mixer = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert_eq!(rt.shared_window_keys(), [mixer.as_str()]);
+        assert!(Panel::Devices.floated(&rt.state));
+        assert!(!rt.state.layout.float_devices);
+        assert_eq!(rt.state.float_group.saved_ratio(), Some(6137));
+        rt.with_window(&mixer, |w| {
+            w.frame(0.);
+            assert!(w.find("float-divider").is_some());
+            assert!(w.find("mix-bank").is_some() && w.find("fx-track").is_some());
+        })
+        .unwrap();
+        assert!(rt.request_close_window(&mixer));
+        rt.update(super::super::restore_floats);
+        rt.frame(0.016);
+        assert!(rt.shared_window_keys().is_empty());
+        assert_eq!(rt.state.float_group.saved_ratio(), None);
+        assert!(!Panel::Mixer.floated(&rt.state) && !Panel::Devices.floated(&rt.state));
+        Ok(())
+    }
+
+    #[test]
+    fn suppressed_or_already_consumed_startup_cannot_retry() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        rt.update(|s, tx| {
+            s.layout.float_mixer = true;
+            s.float_group.request_restore(6000);
+            super::super::restore_floats_with(s, tx, || true);
+            assert!(s.float_group.pending_ratio.is_none());
+            assert!(!s.layout.float_mixer);
+            s.layout.float_mixer = true;
+            s.float_group.request_restore(5500);
+            super::super::restore_floats_with(s, tx, || false);
+            assert!(s.float_group.pending_ratio.is_none());
+        });
+        rt.frame(0.016);
+        assert!(rt.shared_window_keys().is_empty());
+        assert_eq!(rt.state.float_group.saved_ratio(), None);
+        assert!(!Panel::Devices.floated(&rt.state));
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_devices_precedes_a_conflicting_startup_group() -> anyhow::Result<()> {
+        let mut rt = studio()?;
+        rt.update(|s, tx| {
+            s.layout.float_mixer = true;
+            s.layout.float_devices = true;
+            s.float_group.request_restore(5250);
+            super::super::restore_floats_with(s, tx, || false);
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.shared_window_keys().len(), 2);
+        assert_eq!(rt.state.float_group.saved_ratio(), None);
+        let mixer = rt.state.float_handles[Panel::Mixer.key()].key().to_owned();
+        assert!(rt.request_close_window(&mixer));
+        assert!(rt.state.layout.float_devices);
+        assert_eq!(rt.shared_window_keys().len(), 1);
+        Ok(())
     }
 
     #[test]

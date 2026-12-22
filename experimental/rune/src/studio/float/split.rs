@@ -20,6 +20,12 @@ pub(super) struct Split {
 
 impl Default for Split {
     fn default() -> Self {
+        Self::with_ratio(5000)
+    }
+}
+
+impl Split {
+    pub fn with_ratio(ratio_bp: u16) -> Self {
         let leaf = |id, panel| {
             Box::new(LayoutNode::Tabs(TabGroup {
                 id,
@@ -39,7 +45,7 @@ impl Default for Split {
         let root = LayoutNode::Split(SplitGroup {
             id: ROOT,
             axis: Axis::Horizontal,
-            ratio_bp: 5000,
+            ratio_bp,
             first: leaf(LEFT, MIXER),
             second: leaf(RIGHT, DEVICES),
         });
@@ -73,6 +79,14 @@ impl Geometry {
 }
 
 impl Split {
+    /// Ignore in-flight drag previews and clamping to the current monitor.
+    pub fn committed_ratio(&self) -> Option<u16> {
+        match self.model.main() {
+            LayoutNode::Split(root) => Some(root.ratio_bp),
+            LayoutNode::Tabs(_) => None,
+        }
+    }
+
     pub fn solve(&self, width: f32, height: f32) -> Option<Geometry> {
         let model = self
             .preview
@@ -131,6 +145,16 @@ impl Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_round_trips_basis_points_without_preview_or_viewport_clamping() {
+        let mut split = Split::with_ratio(8371);
+        assert_eq!(split.solve(720., 420.).unwrap().right, 337.);
+        split.resize(0.47, false);
+        assert_eq!(split.committed_ratio(), Some(8371));
+        split.resize(0.47, true);
+        assert_eq!(split.committed_ratio(), Some(4700));
+    }
 
     #[test]
     fn children_reserve_the_hit_strip_and_preview_can_be_abandoned() {
