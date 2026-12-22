@@ -88,10 +88,10 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
         clip
     );
     let repaired = rt.state.song.doc().clone();
-    // History commands must invalidate the retained view as a real menu or
-    // keyboard handler does. A direct state mutation leaves the previous tree.
+    // Use the Studio shortcut dispatcher, without manually reselecting the
+    // instrument or changing the selection after either history step.
     rt.update(|s, tx| {
-        s.run(|ctl| ctl.undo().map(drop));
+        assert!(crate::studio_key(s, &KeyEvent::from(Key::Command('z')), tx));
         tx.instant();
     });
     rt.frame(0.016);
@@ -102,10 +102,15 @@ fn unrelated_midi_on_strings_offers_explicit_separation_not_restore() -> anyhow:
     // Dispatch the old press after undo restored its exact source Arc.
     separate_midi(&mut rt.state, &mixed, revision, id, part.instance());
     assert!(rt.state.song.ctl.undo_stack().can_redo());
+    let (x, y) = rt.find("part-separate-midi").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
     rt.update(|s, tx| {
-        s.run(|ctl| ctl.redo().map(drop));
+        assert!(crate::studio_key(s, &KeyEvent::from(Key::Command('y')), tx));
         tx.instant();
     });
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
     rt.frame(0.016);
     assert!(std::sync::Arc::ptr_eq(&repaired, rt.state.song.doc()));
     assert_eq!(rt.state.track, lane);

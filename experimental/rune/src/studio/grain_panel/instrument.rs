@@ -36,6 +36,9 @@ mod tests;
 pub(super) struct State {
     phrase: TextEdit,
     job: Option<Job>,
+    // Stopping the keys or beginning a texture gesture retires the live
+    // monitor even when the capture revision survives (e.g. Escape).
+    monitor_epoch: u64,
     ready: Option<Stamp>,
     cue: Option<GrainCue>,
     peaks: Option<([f32; 2], Instant)>,
@@ -46,6 +49,13 @@ pub(super) struct State {
 }
 
 impl State {
+    fn reset_gate(&mut self) {
+        self.gate = None;
+        self.peaks = None;
+        self.stale = false;
+        self.next_read = None;
+    }
+
     fn levels(&self, visible: bool) -> CueLevels {
         match self.peaks.filter(|_| visible) {
             None => CueLevels::Unavailable,
@@ -76,6 +86,8 @@ struct Stamp {
     selection: project::Selection,
     revision: u64,
     rate: u32,
+    // A separate offline print may outlive Stop keys.
+    monitor_epoch: Option<u64>,
 }
 
 impl Stamp {
@@ -83,6 +95,9 @@ impl Stamp {
         self.selection.current(s)
             && self.rate == s.song.ctl.render_rate()
             && editor::current(s, self.revision)
+            && self
+                .monitor_epoch
+                .is_none_or(|epoch| epoch == s.grain_panel.instrument.monitor_epoch)
             && s.grain_panel.texture_edit.is_none()
             && workspace::mounted(s, workspace::Panel::Grains)
     }
@@ -108,10 +123,9 @@ fn monitor_free(s: &Studio) -> bool {
 
 pub(super) fn interrupt(s: &mut Studio) {
     let state = &mut s.grain_panel.instrument;
-    state.gate = None;
+    state.monitor_epoch = state.monitor_epoch.wrapping_add(1);
+    state.reset_gate();
     state.cue = None;
-    state.peaks = None;
-    state.next_read = None;
     state.message.clear();
     // An install from the typing worker may have superseded us since the
     // previous poll. In that case neither panic nor enqueue a late release.
@@ -123,8 +137,7 @@ pub(super) fn interrupt(s: &mut Studio) {
     {
         s.song.ctl.panic_monitor();
     }
-    // Keep the handle: the panel revision invalidates publication while the
-    // old worker continues to own the single decode slot.
+    // Keep the handle: the old worker still owns the single decode slot.
 }
 
 fn prepare(
@@ -186,6 +199,7 @@ fn notes(phrase: &str, rate: u32, bpm: f64) -> Result<Vec<print::Note>> {
 fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
     let state = &s.grain_panel;
     if state.instrument.busy()
+        || (!printing && state.instrument.ready.is_some())
         || state.loader.waiting()
         || state.editing()
         || state.ui.drag.is_some()
@@ -209,6 +223,7 @@ fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
         selection: selection.clone(),
         revision,
         rate,
+        monitor_epoch: (!printing).then_some(state.instrument.monitor_epoch),
     };
     if !stamp.current(s) {
         return Ok(());
@@ -282,10 +297,10 @@ fn finish(s: &mut Studio, job: Job) -> Result<()> {
                 .song
                 .ctl
                 .install_metered_grain_preview(voice, stamp.rate)?;
-            s.grain_panel.instrument.cue = Some(cue);
-            s.grain_panel.instrument.peaks = None;
-            s.grain_panel.instrument.next_read = None;
-            s.grain_panel.instrument.ready = Some(stamp);
+            let state = &mut s.grain_panel.instrument;
+            state.reset_gate();
+            state.cue = Some(cue);
+            state.ready = Some(stamp);
         }
         Output::Printed(file, tick) => {
             let path = file
@@ -348,6 +363,7 @@ fn play(s: &mut Studio, revision: u64, pitch: u8) -> Result<()> {
             let _ = cue.take();
         }
         state.peaks = None;
+        state.stale = false;
         state.next_read = Some(now);
     }
     if let Some((previous, _)) = state.gate {
@@ -442,6 +458,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     let state = &s.grain_panel.instrument;
     let now = Instant::now();
     let armed = ready(s);
+    let epoch = state.monitor_epoch;
     let editing = s.grain_panel.editing() || s.grain_panel.ui.drag.is_some();
     let wide = width >= 480.;
     let entry_hint = super::texture::entry_hint(s);
@@ -463,7 +480,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
         "Prepare this crop for dry audition or stop its keys",
         112.,
         move |s| {
-            if !editor::current(s, revision) {
+            if !editor::current(s, revision) || s.grain_panel.instrument.monitor_epoch != epoch {
                 return;
             }
             if armed {
@@ -475,7 +492,9 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
     )
     .press_on_return()
     .disabled(!armed && (state.busy() || editing));
-    let mut piano = row().gap(3.);
+    // Rune resolves a held press by path at release. A replacement crop
+    // must not inherit a Print press, or turn a held Stop into Prepare.
+    let mut piano = row().key(format!("grain-pads-{epoch}")).gap(3.);
     for (pitch, name) in [
         (60, "C4"),
         (62, "D"),
@@ -493,6 +512,9 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
             &format!("Play MIDI {pitch}, auto-release after 450 milliseconds"),
             (width - 21.) / 8.,
             move |s| {
+                if s.grain_panel.instrument.monitor_epoch != epoch {
+                    return;
+                }
                 if let Err(err) = play(s, revision, pitch) {
                     interrupt(s);
                     report(s, err);
@@ -574,7 +596,12 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
             .truncate()
             .help(status.to_owned())
     };
-    let head = row().gap(6.).center_y().child(prepare).child(face);
+    let head = row()
+        .key(format!("grain-arm-{epoch}-{armed}"))
+        .gap(6.)
+        .center_y()
+        .child(prepare)
+        .child(face);
     let mut body = col()
         .key("grain-instrument")
         .size(width, height(width))
@@ -595,9 +622,13 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64, texture: Te
         })
     };
     let hint = |v: &'static str| text(v).font(CAPTION).color(t.secondary);
-    let body = body
-        .child(piano)
-        .child(row().gap(6.).child(phrase).child(print));
+    let body = body.child(piano).child(
+        row()
+            .key(format!("grain-output-{revision}"))
+            .gap(6.)
+            .child(phrase)
+            .child(print),
+    );
     if wide {
         body.child(hint(
             "MIDI 36–84 · quarter notes · - rests    |    Dry crop → new track at playhead",
