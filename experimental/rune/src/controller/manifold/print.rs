@@ -95,6 +95,9 @@ pub struct Block<'a> {
 }
 
 impl Request {
+    pub(super) fn attack(&self) -> super::Attack {
+        self.state.attack()
+    }
     pub fn rate(&self) -> u32 {
         self.rate
     }

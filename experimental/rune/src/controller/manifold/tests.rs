@@ -409,6 +409,33 @@ fn unprinted_or_tempo_stale_parts_block_delivery_until_reprinted() -> Result<()>
 }
 
 #[test]
+fn bow_only_with_zero_pressure_never_substitutes_a_pluck() -> Result<()> {
+    use crate::controller::monitor::Input;
+    let mut part = Instrument::new(TrackId::new());
+    assert!(!serde_json::to_string(&part)?.contains("\"attack\""));
+    part.attack = Attack::Bow;
+    for pressure in [0., 0.75] {
+        part.patch.values.bow_pressure = pressure;
+        let mut player = voice::Audition::prepare(&part, 48000)?;
+        let mut left = [0.; 2048];
+        let mut right = [0.; 2048];
+        let note = Input::NoteOn {
+            sample: 0,
+            channel: 0,
+            pitch: 57,
+            note_id: 7,
+            velocity: 1.,
+        };
+        player.process(&[note], &mut left, &mut right).unwrap();
+        assert_eq!(
+            left.iter().chain(&right).any(|x| x.abs() > 0.00001),
+            pressure > 0.
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn live_retrigger_while_pedalled_and_release_with_unsupported_cc() -> Result<()> {
     use crate::controller::monitor::Input;
     let state = Instrument::new(TrackId::new());

@@ -1,6 +1,6 @@
 //! Studio binding for the native instrument. The adapter owns all synthesis.
 use super::{
-    Instrument, Values,
+    Attack, Instrument, Values,
     print::{Block, Prepared, Request},
 };
 use crate::controller::monitor::{BLOCK, Input};
@@ -25,15 +25,33 @@ fn prepare(rate: u32, base: Values) -> Result<PreparedInstrument> {
     Ok(voice)
 }
 
+impl Attack {
+    fn note_on(self, occurrence_id: u64, pitch_midi: f32, velocity: f32) -> Event {
+        match self {
+            Self::Pluck => Event::NoteOn {
+                occurrence_id,
+                pitch_midi,
+                velocity,
+            },
+            Self::Bow => Event::BowNoteOn {
+                occurrence_id,
+                pitch_midi,
+                velocity,
+            },
+        }
+    }
+}
+
 impl Request {
     /// Run on the print worker only. Duplicate pitches have independent gates.
     pub fn render_native(self) -> Result<Prepared> {
         let mut voice = prepare(self.rate(), self.base())?;
-        self.render(|block| dry_block(&mut voice, block))
+        let attack = self.attack();
+        self.render(|block| dry_block(&mut voice, attack, block))
     }
 }
 
-fn dry_block(voice: &mut PreparedInstrument, block: Block<'_>) -> Result<()> {
+fn dry_block(voice: &mut PreparedInstrument, attack: Attack, block: Block<'_>) -> Result<()> {
     let mut remaining = block.edges;
     let mut pos = 0;
     while pos < block.controls.len() {
@@ -56,11 +74,7 @@ fn dry_block(voice: &mut PreparedInstrument, block: Block<'_>) -> Result<()> {
             // Reserve zero for no owner, preserving all signed 32-bit IDs.
             let occurrence_id = u64::from(edge.occurrence as u32) + 1;
             to.event = match edge.velocity {
-                Some(v) => Event::NoteOn {
-                    occurrence_id,
-                    pitch_midi: f32::from(edge.key),
-                    velocity: f32::from(v) / 127.,
-                },
+                Some(v) => attack.note_on(occurrence_id, f32::from(edge.key), f32::from(v) / 127.),
                 None => Event::NoteOff { occurrence_id },
             };
         }
@@ -90,6 +104,7 @@ struct Key(u8, u8, i32);
 /// or sustained. Never reuse the key itself as an adapter occurrence ID.
 pub struct Audition {
     voice: PreparedInstrument,
+    attack: Attack,
     wheel_safe: (f32, f32),
     held: [Option<(Key, u64)>; 128],
     next: u64,
@@ -104,6 +119,7 @@ impl Audition {
         let (lo, hi) = voice.supported_pitch_range_midi();
         Ok(Box::new(Self {
             voice,
+            attack: state.attack(),
             wheel_safe: (lo + 2., hi - 2.),
             held: [None; 128],
             next: 1,
@@ -157,11 +173,7 @@ impl Audition {
                     let occurrence_id = self.next;
                     self.next = self.next.checked_add(1)?;
                     self.held[i] = Some((key, occurrence_id));
-                    push(Event::NoteOn {
-                        occurrence_id,
-                        pitch_midi,
-                        velocity,
-                    })?;
+                    push(self.attack.note_on(occurrence_id, pitch_midi, velocity))?;
                 }
                 Input::NoteOff {
                     channel,

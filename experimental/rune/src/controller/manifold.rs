@@ -88,6 +88,22 @@ impl Lanes {
     }
 }
 
+/// Host articulation is separate from the seven portable controls. An older
+/// patch with nonzero pressure still means pluck plus bow, never bow-only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Attack {
+    #[default]
+    Pluck,
+    Bow,
+}
+
+impl Attack {
+    fn legacy(&self) -> bool {
+        *self == Self::Pluck
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Instrument {
@@ -95,6 +111,8 @@ pub struct Instrument {
     owner: TrackId,
     instance: DeviceId,
     patch: Patch,
+    #[serde(default, skip_serializing_if = "Attack::legacy")]
+    attack: Attack,
     lanes: Lanes,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<score::Note>,
@@ -108,6 +126,7 @@ impl Instrument {
             schema: 1,
             owner,
             instance: DeviceId::new(),
+            attack: Attack::Pluck,
             patch: Patch {
                 schema: 1,
                 type_id: TYPE.into(),
@@ -125,6 +144,9 @@ impl Instrument {
     }
     pub fn base(&self) -> Values {
         self.patch.values
+    }
+    pub fn attack(&self) -> Attack {
+        self.attack
     }
     pub fn lanes(&self) -> &Lanes {
         &self.lanes
@@ -294,6 +316,21 @@ impl DocumentController {
         self.change_manifold(snapshot, owner, instance, |state| {
             state.patch.values = base;
             state.lanes = lanes;
+        })
+    }
+
+    /// Commit timbre and attack together; leave existing notes and lanes alone.
+    pub fn apply_string_patch(
+        &mut self,
+        snapshot: &Arc<Document>,
+        owner: TrackId,
+        instance: DeviceId,
+        base: Values,
+        attack: Attack,
+    ) -> Result<()> {
+        self.change_manifold(snapshot, owner, instance, |state| {
+            state.patch.values = base;
+            state.attack = attack;
         })
     }
 

@@ -6,6 +6,63 @@ use rune::{Env, Key, KeyEvent, Runtime};
 use std::{path::Path, time::Instant};
 
 #[test]
+fn strings_bow_presets_keep_notes_lanes_and_saved_attack() -> anyhow::Result<()> {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = Controller::create(&dir.path().join("Bows.rizz"))?;
+    let mut s = Studio::new(Score::load(&path, true)?);
+    s.switch(Page::Tracks);
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    for key in ["track-manifold", "part-12-0", "part-14-4", "part-tone"] {
+        rt.click(key);
+        rt.frame(0.016);
+    }
+    let (id, initial) = selected(&rt.state).unwrap();
+    assert_eq!(initial.attack(), Attack::Pluck);
+    for (key, pressure) in [("manifold-preset-3", 0.68), ("manifold-preset-4", 0.52)] {
+        rt.click(key);
+        rt.frame(0.016);
+        let rev = rt.state.song.ctl.document_revision();
+        rt.click("manifold-btn-Apply");
+        rt.frame(0.016);
+        let (_, part) = selected(&rt.state).unwrap();
+        assert_eq!(rt.state.song.ctl.document_revision(), rev + 1);
+        assert_eq!(part.attack(), Attack::Bow);
+        assert_eq!(part.base().bow_pressure, pressure);
+        assert_eq!(part.notes(), initial.notes());
+        assert_eq!(part.lanes(), initial.lanes());
+    }
+    for (key, attack) in [("part-pluck", Attack::Pluck), ("part-bow", Attack::Bow)] {
+        rt.click(key);
+        rt.frame(0.016);
+        assert_eq!(selected(&rt.state).unwrap().1.attack(), attack);
+    }
+    let saved = dir.path().join("Bows saved.rizz");
+    let ctl = &mut rt.state.song.ctl;
+    let job = ctl
+        .prepare_manifold_print(id, initial.instance(), 1920)?
+        .render_native()?;
+    ctl.commit_manifold_print(job)?;
+    ctl.save_as(&saved)?;
+    drop(rt);
+    let reopened = Controller::open(&saved, true)?;
+    let Source::Native(part) = inspect(reopened.project(), id, true)? else {
+        anyhow::bail!("lost bow")
+    };
+    assert_eq!(part.attack(), Attack::Bow);
+    assert_eq!(part.notes(), initial.notes());
+    assert_eq!(part.lanes(), initial.lanes());
+    let doc = reopened.project();
+    let media = &doc.media()[&doc.track(id).unwrap().clips()[0].media()];
+    let pcm = hound::WavReader::open(media.path_absolute())?
+        .into_samples::<f32>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(pcm.iter().all(|x| x.is_finite()));
+    assert!(pcm.iter().any(|x| x.abs() > 0.00001), "silent bowed print");
+    Ok(())
+}
+
+#[test]
 fn rune_add_play_apply_print_and_restore() -> anyhow::Result<()> {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
     let path = Controller::create(&dir.path().join("Keys.rizz"))?;

@@ -4,7 +4,7 @@ use super::{Page, Palette, Studio, manifold as ui};
 use rizz_core::{DeviceId, TrackId};
 use rizz_engine::automation::{Point, Shape};
 use rizzdaw_rune::controller::manifold::{
-    Instrument, Source, Values, inspect, print::Prepared, score::Note,
+    Attack, Instrument, Source, Values, inspect, print::Prepared, score::Note,
 };
 use rune::{Cx, El, ScrollSpec, Tx, col, row};
 use std::{sync::mpsc, time::Duration};
@@ -169,21 +169,30 @@ fn sync(s: &mut Studio) -> bool {
         presets: Vec::new(),
         preset_search: Default::default(),
         favorites_only: false,
+        favorite_keys: s
+            .native
+            .panel
+            .as_ref()
+            .map(|x| x.favorite_keys.clone())
+            .unwrap_or_default(),
+        replacement: None,
+        parked: Default::default(),
+        pending_instance_switch: None,
         list_cursor: 0,
         notice: None,
     };
     for preset in rizz_manifold_instrument::FACTORY_PRESETS {
         if let Ok(values) = ui::descriptor::parse_core_state(preset.state_json) {
+            let key = format!(
+                "strings/{}",
+                preset.name.to_ascii_lowercase().replace(' ', "-")
+            );
             panel.presets.push(ui::Preset {
+                favorite: panel.favorite_keys.contains(&key),
+                key,
                 name: preset.name.into(),
                 values,
-                favorite: false,
             });
-        }
-    }
-    if let Some(old) = s.native.panel.take() {
-        for p in &mut panel.presets {
-            p.favorite = old.presets.iter().any(|f| f.name == p.name && f.favorite);
         }
     }
     let _ = ui::reduce(&mut panel, ui::Action::OpenEditor(handle));
@@ -249,7 +258,19 @@ impl ui::Host for Studio {
             return;
         }
         let snapshot = self.song.doc().clone();
-        self.run(|c| c.apply_manifold_edit(&snapshot, id, owner, base, state.lanes().clone()));
+        let attack = match self
+            .manifold()
+            .presets
+            .iter()
+            .find(|p| p.values == array(base))
+        {
+            Some(p) if matches!(p.key.as_str(), "strings/glass-bow" | "strings/velvet-bow") => {
+                Attack::Bow
+            }
+            Some(_) => Attack::Pluck,
+            None => state.attack(),
+        };
+        self.run(|c| c.apply_string_patch(&snapshot, id, owner, base, attack));
         if !self.notice.is_empty() {
             self.native.bound = None;
             sync(self);
@@ -324,7 +345,39 @@ fn lane(s: &mut Studio, decay: bool, tick: i64) {
     s.run(|ctl| ctl.apply_manifold_edit(&snapshot, id, state.instance(), state.base(), lanes));
 }
 
+fn draft_pending(s: &Studio) -> bool {
+    s.native.panel.as_ref().is_some_and(|p| {
+        p.editor.as_ref().is_some_and(|e| {
+            e.entry.is_some() || p.instance(e.instance).is_some_and(|i| e.dirty(i))
+        })
+    })
+}
+
+fn choose_attack(s: &mut Studio, attack: Attack) {
+    if draft_pending(s) {
+        s.notice = "Apply or cancel the instrument draft first".into();
+        return;
+    }
+    let Some((id, part)) = selected(s) else {
+        return;
+    };
+    if part.attack() == attack {
+        return;
+    }
+    let mut values = part.base();
+    if attack == Attack::Bow && values.bow_pressure == 0. {
+        values.bow_pressure = 0.52;
+    }
+    let snapshot = s.song.doc().clone();
+    s.run(|ctl| ctl.apply_string_patch(&snapshot, id, part.instance(), values, attack));
+    sync(s);
+}
+
 fn print(s: &mut Studio) {
+    if draft_pending(s) {
+        s.notice = "Apply or cancel the instrument draft before printing".into();
+        return;
+    }
     if s.native.job.is_some() {
         return;
     }
@@ -442,6 +495,27 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32) -> Opt
         s.switch(Page::Arrange)
     }));
     root = root.child(actions);
+    if !printed {
+        let bowed = state.attack() == Attack::Bow;
+        let hint = match (bowed, state.base().bow_pressure > 0.) {
+            (true, false) => "Silent · raise Bow pressure",
+            (true, true) => "Velocity controls bow pressure",
+            (false, true) => "Pluck + bow · set pressure to zero for pluck only",
+            (false, false) => "Plucked attack",
+        };
+        root = root.child(
+            row()
+                .gap(6. * u)
+                .center_y()
+                .child(p.control("part-pluck", "Pluck", 82., !bowed, |s| {
+                    choose_attack(s, Attack::Pluck)
+                }))
+                .child(p.control("part-bow", "Bow", 72., bowed, |s| {
+                    choose_attack(s, Attack::Bow)
+                }))
+                .child(p.label(hint, 12., 550., p.dim)),
+        );
+    }
     let status = if printed {
         if state.backing_current(s.song.doc(), s.song.ctl.render_rate()) {
             "Printed · restore notes before editing"
