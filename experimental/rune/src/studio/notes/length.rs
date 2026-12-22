@@ -193,6 +193,19 @@ pub(super) fn cancel(s: &mut Studio) {
     }
 }
 
+#[cfg(feature = "workspace-experimental")]
+pub(super) fn interrupt_workspace(s: &mut Studio) {
+    // A typed draft is pinned to its exact revision, source and selection.
+    // Retire stale drafts and pointer-activatable placement confirmations:
+    // the latter could otherwise accept a queued click after remount.
+    if s.notes.length.target.as_ref().is_some_and(|target| {
+        matches!(target.command, Command::Move(_) | Command::LoopCopy { .. })
+            || target.resolve(s).is_none()
+    }) {
+        cancel(s);
+    }
+}
+
 // The application previews Escape before the focused descendant. Require
 // that the draft owns focus so an unmounted editor cannot intercept it.
 pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
@@ -1100,10 +1113,25 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
                 entry.error = false;
             })
             .on_submit(submit)
-            .on_focus_change(|s: &mut Studio, focused, _| {
-                if !focused {
-                    cancel(s);
+            .on_focus_change(|s: &mut Studio, focused, _tx| {
+                if focused {
+                    return;
                 }
+                // A tab can take focus on Down, before workspace::interrupt
+                // runs on release. Keep intentional expression text through
+                // that transition, without taking focus back from the tab.
+                #[cfg(feature = "workspace-experimental")]
+                if crate::workspace::active(s)
+                    && !_tx.focus_within("notes-editor")
+                    && !s.notes.length.edit.text.is_empty()
+                    && s.notes.length.target.as_ref().is_some_and(|target| {
+                        matches!(target.command, Command::Velocity(_))
+                            && target.resolve(s).is_some()
+                    })
+                {
+                    return;
+                }
+                cancel(s);
             })
             .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
                 if event.key != rune::Key::Escape {

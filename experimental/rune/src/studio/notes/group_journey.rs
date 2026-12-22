@@ -44,6 +44,167 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 
 #[cfg(feature = "workspace-experimental")]
 #[test]
+fn workspace_interrupt_retires_pointer_edits_even_if_the_same_grid_stays_mounted()
+-> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let cell = |pitch, tick| rt.find(&cell_key(&rt.state, pitch, tick)).unwrap();
+    let hit = cell(64, 240);
+    let empty = cell(60, 240);
+    let later = cell(64, 720);
+    let (_, y) = rt.find("notes-velocity-lane").unwrap();
+    let lane = (hit.0, y);
+    // The document, clip identity and coordinates stay valid. Neither a
+    // source check nor Rune's automatic cancellation on unmount can help.
+    for (from, to, shift) in [
+        (hit, later, false),              // move
+        (hit, later, true),               // resize
+        (empty, later, false),            // draw
+        (empty, later, true),             // marquee, only the first note
+        (lane, (later.0, y + 9.), false), // paint
+        (lane, (hit.0, y - 10.), true),   // relative trim
+        (empty, empty, false),            // stationary add via on_press
+        (hit, hit, true),                 // stationary toggle via on_press
+    ] {
+        rt.physical_input(PhysicalInput::Modifiers(Mods {
+            shift,
+            ..Default::default()
+        }));
+        rt.frame(0.016);
+        rt.pointer_down(from.0, from.1);
+        rt.frame(0.016);
+        rt.pointer_move(to.0, to.1);
+        rt.frame(0.016);
+        let notes = &rt.state.notes;
+        if from == lane {
+            assert_eq!(notes.stroke.as_ref().unwrap().trim.is_some(), shift);
+        } else if from == empty {
+            assert_eq!(notes.create.as_ref().unwrap().marquee_to.is_some(), shift);
+        } else {
+            assert_eq!(notes.drag.as_ref().unwrap().group.len(), 2);
+        }
+        rt.update(|s, tx| {
+            super::interrupt_workspace(s);
+            tx.instant();
+        });
+        rt.frame(0.016);
+        let notes = &rt.state.notes;
+        assert!(notes.drag.is_none() && notes.stroke.is_none() && notes.create.is_none());
+        rt.pointer_up(to.0, to.1);
+        rt.frame(0.016);
+        assert_pair_selected(&rt.state);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    }
+    // A fresh press at the very same address must work immediately.
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(0.016);
+    rt.click(&cell_key(&rt.state, 60, 240));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert_eq!(published(&rt.state).last().unwrap().0, 60);
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn late_up_from_previous_host_cannot_commit_or_take_the_new_hosts_drag() -> anyhow::Result<()> {
+    let mut old = selected_pair()?;
+    let mut new = studio_runtime()?;
+    let before = old.state.song.doc().clone();
+    let depth = old.state.song.ctl.undo_stack().undo_len();
+    let from = old.find(&cell_key(&old.state, 64, 240)).unwrap();
+    let to = old.find(&cell_key(&old.state, 64, 480)).unwrap();
+    old.pointer_down(from.0, from.1);
+    old.frame(0.016);
+    assert!(old.state.notes.drag.is_some());
+    super::interrupt_workspace(&mut old.state);
+
+    // Two independent pointer captures, one Studio. Both presses target
+    // exactly the same Arc, note index and viewport in different hosts.
+    std::mem::swap(&mut old.state, &mut new.state);
+    new.frame(0.);
+    new.pointer_down(from.0, from.1);
+    new.frame(0.016);
+    assert!(new.state.notes.drag.is_some());
+    std::mem::swap(&mut old.state, &mut new.state);
+    old.pointer_up(to.0, to.1);
+    old.frame(0.016);
+    assert!(Arc::ptr_eq(&before, old.state.song.doc()));
+    assert!(old.state.notes.drag.is_some());
+    std::mem::swap(&mut old.state, &mut new.state);
+    new.pointer_up(to.0, to.1);
+    new.frame(0.016);
+    assert_eq!(published(&new.state)[0].1, 480);
+    assert_eq!(new.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn workspace_tab_round_trip_keeps_a_pinned_expression_until_explicit_submit() -> anyhow::Result<()>
+{
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let mut s = Studio::new(crate::Score::load(&path, true)?);
+    s.switch(crate::Page::Arrange);
+    s.layout = Default::default();
+    crate::workspace::open(&mut s);
+    let mut rt = select_pair_in(Runtime::new(
+        s,
+        crate::view,
+        (1920., 1080.),
+        rune::Env::new(true, 1.),
+    ))?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click("notes-ramp-velocity");
+    rt.paste("110 40 out");
+    rt.frame(0.016);
+    // Tab focus can blur the entry before the workspace handles activation.
+    rt.click("wui-tab-automation");
+    rt.settle_all();
+    assert!(rt.find("notes-editor").is_none());
+    super::interrupt_workspace(&mut rt.state);
+    rt.click("wui-tab-notes");
+    rt.settle_all();
+    assert!(rt.find("notes-shape-entry").is_some());
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_pair_selected(&rt.state);
+    rt.click("notes-shape-entry");
+    key(&mut rt, rune::Key::Enter);
+    let notes = published(&rt.state);
+    assert_eq!((notes[0].3, notes[1].3), (110, 40));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn workspace_interrupt_retires_only_the_stale_drafts_own_notice() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click("notes-scale-velocity");
+    rt.paste("80%");
+    rt.frame(0.016);
+    let hint = rt.state.notice.clone();
+    assert!(!hint.is_empty());
+    super::interrupt_workspace(&mut rt.state);
+    assert_eq!(rt.state.notice, hint);
+    rt.state.song.ctl.set_loop(Some((123, 2345)), false)?;
+    assert!(Arc::ptr_eq(&source, current(&rt.state).unwrap()));
+    super::interrupt_workspace(&mut rt.state);
+    assert!(rt.state.notice.is_empty());
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
 fn split_velocity_trim_previews_selection_and_commits_once_on_release() -> anyhow::Result<()> {
     let mut rt = select_pair_in(super::tests::studio_runtime_sized(760., 260.)?)?;
     let before = rt.state.song.doc().clone();
