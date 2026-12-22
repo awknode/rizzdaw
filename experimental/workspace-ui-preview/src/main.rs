@@ -76,6 +76,8 @@ pub struct Preview {
     pub stereo_report_intents: Vec<String>,
     pub notes_toolbars: Vec<workspace_ui::notes_toolbar::NotesToolbarModel>,
     pub notes_toolbar_intents: Vec<String>,
+    pub matrix_exts: Vec<workspace_ui::matrix_ext::MatrixExtModel>,
+    pub matrix_ext_intents: Vec<String>,
     pub route_choosers: Vec<workspace_ui::route_chooser::RouteChooserModel>,
     pub route_chooser_ui: workspace_ui::route_chooser::RouteChooserUi,
     pub key_routes: Vec<workspace_ui::key_routes::KeyRoutesModel>,
@@ -463,6 +465,31 @@ impl Default for Preview {
             precision_intents: Vec::new(),
             stereo_report_intents: Vec::new(),
             notes_toolbar_intents: Vec::new(),
+            matrix_ext_intents: Vec::new(),
+            matrix_exts: {
+                use workspace_ui::matrix_ext::*;
+                vec![
+                    MatrixExtModel {
+                        key: "mtx".into(),
+                        target: AdjustmentTarget::SelectedMembers { group: "drums".into(), count: 3 },
+                        output: GroupOutput::NamedBus("drums".into()),
+                        feedback: Some(RegionFeedback {
+                            region_start_tick: 960, region_end_tick: 3840,
+                            points_written: 12, points_removed: 2, outside_region_untouched: true,
+                        }),
+                        process: ProcessState::Bypassed { reason: "user bypassed for comparison".into() },
+                        session: 9, revision: 1,
+                    },
+                    MatrixExtModel {
+                        key: "mtx-off".into(),
+                        target: AdjustmentTarget::WholeGroup { group: "keys".into() },
+                        output: GroupOutput::Missing { reason: "bus deleted since the session opened".into() },
+                        feedback: None,
+                        process: ProcessState::Offline { reason: "plugin missing since project move".into() },
+                        session: 9, revision: 1,
+                    },
+                ]
+            },
             notes_toolbars: {
                 use workspace_ui::notes_toolbar::*;
                 vec![
@@ -1326,6 +1353,9 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     }
     for m in s.notes_toolbars.iter() {
         root = root.child(workspace_ui::notes_toolbar::view::<Preview>(s, _cx, t, m, 420.0));
+    }
+    for m in s.matrix_exts.iter() {
+        root = root.child(workspace_ui::matrix_ext::view::<Preview>(s, _cx, t, m, 420.0));
     }
     // UIW199/200: compact strip numeric entry composed through exact_entry.
     root = root.child(workspace_ui::exact_entry::view::<Preview>(s, _cx, t, &s.exact_entries[2]));
@@ -2526,6 +2556,25 @@ impl workspace_ui::notes_toolbar::NotesToolbarHost for Preview {
             }
             self.notes_toolbar_intents.push(format!("{tag}:{key}"));
             m.revision += 1;
+        }
+    }
+}
+
+impl workspace_ui::matrix_ext::MatrixExtHost for Preview {
+    fn matrix_ext_intent(&mut self, action: workspace_ui::matrix_ext::MatrixExtAction) {
+        use workspace_ui::matrix_ext::MatrixExtAction as A;
+        match action {
+            A::DismissFeedback { key, session, revision } => {
+                if let Some(m) = self.matrix_exts.iter_mut().find(|m| m.key == key) {
+                    if m.session != session || m.revision != revision {
+                        self.matrix_ext_intents.push(format!("retired-stale:{key}"));
+                        return;
+                    }
+                    self.matrix_ext_intents.push(format!("dismiss:{key}"));
+                    m.feedback = None;
+                    m.revision += 1;
+                }
+            }
         }
     }
 }

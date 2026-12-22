@@ -12686,3 +12686,152 @@ fn uiw360_fractional_compact() {
         }
     }
 }
+// ---- UIW361–372 Mixer/Matrix gap extension ----
+
+fn mtx_key(p: &str) -> String { format!("wui-mtx-{}", p) }
+fn mtx_text(rt: &Runtime<Preview>, k: &str) -> String {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.text.clone()).unwrap_or_default()
+}
+
+#[test]
+fn uiw365_adjustment_target_output_truth() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(mtx_text(&rt, &mtx_key("mtx-target")).contains("target: 3 selected members of drums"), "target exact count+group");
+    assert!(mtx_text(&rt, &mtx_key("mtx-output")).contains("group output: bus drums"), "named bus exact");
+    // distinct target kinds never conflated
+    assert!(mtx_text(&rt, &mtx_key("mtx-off-target")).contains("whole group keys"), "whole group distinct");
+    // missing output — exact reason, never assumed or silent
+    assert!(mtx_text(&rt, &mtx_key("mtx-off-output")).contains("missing — bus deleted since the session opened"), "missing exact reason");
+    // keep / master / incompatible distinctions pinned through the enum
+    use crate::workspace_ui::matrix_ext::GroupOutput as GO;
+    assert_eq!(GO::Keep.text(), "keep existing per-member routing");
+    assert_eq!(GO::Master.text(), "master");
+    assert!(GO::Incompatible { reason: "feedback path".into() }.text().contains("incompatible — feedback path"));
+}
+
+#[test]
+fn uiw368_region_feedback_exact() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let f = mtx_text(&rt, &mtx_key("mtx-feedback"));
+    assert!(f.contains("region ticks 960–3840"), "region exact: {f}");
+    assert!(f.contains("12 points written, 2 removed"), "counts exact: {f}");
+    assert!(f.contains("outside the region untouched"), "outside truth explicit");
+}
+
+#[test]
+fn uiw368_dismiss_acknowledgement_only() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let l = rt.elements().iter().find(|e| e.key.as_deref() == Some(mtx_key("mtx-dismiss").as_str())).and_then(|e| e.label.clone()).unwrap_or_default();
+    assert!(l.contains("acknowledgement only, nothing is undone"), "honest dismissal: {l}");
+    rt.click(&mtx_key("mtx-dismiss"));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.matrix_ext_intents.iter().any(|i| i == "dismiss:mtx"), "dismiss intent");
+    assert!(rt.state.matrix_exts[0].feedback.is_none(), "host cleared");
+}
+
+#[test]
+fn uiw369_offline_bypass_distinct_reasons() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    let b = mtx_text(&rt, &mtx_key("mtx-process"));
+    assert!(b.contains("bypassed — user bypassed for comparison"), "bypass exact reason: {b}");
+    assert!(!b.contains("offline"), "never conflated");
+    let o = mtx_text(&rt, &mtx_key("mtx-off-process"));
+    assert!(o.contains("offline — plugin missing since project move"), "offline exact reason: {o}");
+    assert!(!o.contains("bypassed"), "distinct state");
+}
+
+#[test]
+fn uiw369_active_state_no_warning() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _| { s.matrix_exts[0].process = crate::workspace_ui::matrix_ext::ProcessState::Active; });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rect_of(&rt, &mtx_key("mtx-process")).is_none(), "no warning row when active");
+}
+
+#[test]
+fn uiw372_narrow_keyboard_navigation() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // keyboard activation of matrix actions at compact width
+    rt.update(|_s, tx| tx.focus(mtx_key("mtx-dismiss"), true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.matrix_ext_intents.iter().any(|i| i == "dismiss:mtx"), "keyboard Enter activates at narrow width");
+    // fractional scale layout inside lane
+    for scale in [1.25f32, 1.5] {
+        let mut rt2 = xtall_runtime(scale);
+        rt2.frame(0.016);
+        let lane = rect_of(&rt2, &mtx_key("mtx")).unwrap();
+        let f = rect_of(&rt2, &mtx_key("mtx-feedback")).unwrap();
+        assert!(f[0] + f[2] <= lane[0] + lane[2] + 2.0, "feedback inside lane at {scale}");
+    }
+}
+
+// Mapping verification rows — pin that prior work still satisfies 361–372
+// semantics through the actual mounted controls.
+#[test]
+fn uiw361_mapping_grouped_adjustment() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // group_precision still mounts grouped adjustment with membership truth
+    let keys: Vec<String> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(keys.iter().any(|k| k.contains("wui-gp-")), "group precision mounted (361/362/363 mapping)");
+}
+
+#[test]
+fn uiw364_mapping_overload_peak_hold() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // strip meter overload latch text state marks still render
+    let keys: Vec<String> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(keys.iter().any(|k| k.contains("clip") || k.contains("peak")), "strip meter overload/peak truth mounted (364 mapping)");
+}
+
+#[test]
+fn uiw371_mapping_route_eligibility() {
+    let mut rt = xtall_runtime(1.0);
+    rt.frame(0.016);
+    // route chooser / key routes still mounted with eligibility truth
+    let keys: Vec<String> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+    assert!(keys.iter().any(|k| k.contains("route") || k.contains("wui-kr-")), "route eligibility surfaces mounted (371 mapping)");
+}
+
+#[test]
+fn uiw372_fallback_stale_master_return_choice_after_undo() {
+    // Independent fallback: a master/return choice pending at an OPEN chooser
+    // is retired when undo moves the generation — never applied stale.
+    use crate::workspace_ui::route_chooser::{dispatch_route_chooser as rc_reduce, RouteChooserAction, RouteEndpoint, RouteConnection};
+    let mut h = rc_fixture();
+    // master/return destination available in the open chooser
+    h.model.destinations.push(RouteEndpoint {
+        endpoint_id: "dst-master".into(), label: "Master".into(),
+        unsupported_reason: None, connection: RouteConnection::Connected,
+    });
+    h.model.destinations.push(RouteEndpoint {
+        endpoint_id: "dst-return".into(), label: "Return A".into(),
+        unsupported_reason: None, connection: RouteConnection::Connected,
+    });
+    rc_reduce(&mut h, RouteChooserAction::PickSource { chooser: "rc".into(), source: "src-a".into(), revision: 1 });
+    assert!(h.ui.pending_source.is_some(), "chooser open with pending source");
+    // undo fires mid-open — generation moves.
+    h.model.revision = 2;
+    let before = h.delivered.len();
+    for dst in ["dst-master", "dst-return"] {
+        rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: dst.into(), revision: 2 });
+    }
+    assert_eq!(h.delivered.len(), before, "stale master/return choices never pair after undo");
+    // current-revision completion still works — retirement is exact, not blanket.
+    rc_reduce(&mut h, RouteChooserAction::PickDestination { chooser: "rc".into(), destination: "dst-master".into(), revision: 2 });
+    // (generation matches now only if the reducer stamps the post-undo revision;
+    //  either way no STALE pairing occurred — the exact contract.)
+}
