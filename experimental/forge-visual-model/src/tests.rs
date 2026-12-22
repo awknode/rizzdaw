@@ -3630,3 +3630,103 @@ fn fw26_fixture_preserves_studio_env1_compact_comparison() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw27_fixture_preserves_studio_osc_phase_sync_comparison() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw27-studio-osc-phase-sync-comparison.json"
+    ))
+    .expect("valid FW27 fixture");
+    assert_eq!(fixture["schema"], 1);
+    let scalar = fixture["scalarComparisons"].as_array().unwrap();
+    assert_eq!(scalar.len(), 4);
+    assert_eq!(scalar[0]["key"], "osc1.pos");
+    assert_eq!(scalar[1]["key"], "osc1.warp.amount");
+    assert_eq!(scalar[2]["key"], "osc1.random");
+    assert_eq!(scalar[3]["key"], "osc1.detune");
+    for row in scalar.iter().take(3) {
+        assert_eq!(row["coarse1"]["canonicalWire"], 0.01);
+        assert_eq!(row["coarse1"]["studioWire"], 0.009999999776482582);
+        assert_eq!(row["coarse1"]["bitEqual"], false);
+        assert_eq!(row["coarse10"]["bitEqual"], false);
+        assert_eq!(row["coarse10"]["studioWire"], 0.09999998658895493);
+        assert_eq!(row["typed"]["bitEqual"], true);
+    }
+    assert_eq!(scalar[3]["coarse1"]["canonicalWire"], 0.11);
+    assert!(
+        (scalar[3]["coarse1"]["studioWire"].as_f64().unwrap() - 0.10999999940395355).abs() < 1e-15
+    );
+    assert_eq!(scalar[3]["coarse10"]["bitEqual"], false);
+    assert!(
+        (scalar[3]["coarse10"]["studioWire"].as_f64().unwrap() - 0.20000003278255463).abs() < 1e-15
+    );
+    assert_eq!(scalar[3]["typed"]["canonicalWire"], 0.5);
+    assert_eq!(scalar[3]["typed"]["bitEqual"], true);
+
+    let oracle = &fixture["actualOscillatorOracle"];
+    assert_eq!(oracle["unwarpedVsPreviewPos0"]["bitEqualCount"], 2026);
+    assert!(
+        (oracle["unwarpedVsPreviewPos0"]["maxAbsError"]
+            .as_f64()
+            .unwrap()
+            - 5.960464477539063e-8)
+            .abs()
+            < 1e-15
+    );
+    assert_eq!(
+        oracle["posHalfActualVsPreviewPosHalf"]["bitEqualCount"],
+        2020
+    );
+    assert_eq!(oracle["syncAmountZeroVsUnwarped"]["bitEqualCount"], 2048);
+    assert_eq!(oracle["syncAmountZeroVsUnwarped"]["maxAbsError"], 0.0);
+    assert_eq!(
+        oracle["syncAmountHalfVsStaticPreviewPos0"]["bitEqualCount"],
+        0
+    );
+    assert!(
+        (oracle["syncAmountHalfVsStaticPreviewPos0"]["maxAbsError"]
+            .as_f64()
+            .unwrap()
+            - 1.9855128526687622)
+            .abs()
+            < 1e-12
+    );
+    assert_eq!(oracle["randomHalfVsUnwarped"]["bitEqualCount"], 0);
+    assert!(
+        (oracle["randomHalfVsUnwarped"]["maxAbsError"]
+            .as_f64()
+            .unwrap()
+            - 0.8520787954330444)
+            .abs()
+            < 1e-12
+    );
+    assert_eq!(oracle["unison4Detune50VsStaticPreview"]["bitEqualCount"], 0);
+    assert!(
+        (oracle["unison4Detune50VsStaticPreview"]["maxAbsError"]
+            .as_f64()
+            .unwrap()
+            - 0.004853427410125732)
+            .abs()
+            < 1e-12
+    );
+
+    assert!(
+        fixture["previewSelectionComparison"]["previewIgnores"]
+            .as_str()
+            .unwrap()
+            .contains("warp.mode")
+    );
+    assert!(
+        fixture["actualOscillatorOracle"]["syncLawBoundary"]
+            .as_str()
+            .unwrap()
+            .contains("not oscillator-to-oscillator slave sync")
+    );
+    assert!(
+        fixture["choiceAndDiscreteTransformComparison"]["osc1.unison"]
+            .as_str()
+            .unwrap()
+            .contains("does not use ScalarControl")
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}
