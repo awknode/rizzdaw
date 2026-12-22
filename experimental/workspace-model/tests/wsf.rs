@@ -1,8 +1,8 @@
 use rizz_workspace_model::{
-    Axis, FloatingRoot, GeometryRecoveryPolicy, GroupId, GroupMoveTarget, LayoutNode,
-    MonitorWorkArea, PanelCatalog, PanelId, PanelSpec, Rect, Size, SplitGroup, SplitSide, TabGroup,
-    TransactionError, WindowId, Workspace, WorkspaceCommand, WorkspaceCommandPlan,
-    recover_window_geometry,
+    Axis, DelayedRestoreConditions, DelayedRestoreConsumeResult, DelayedRestorePlan, FloatingRoot,
+    GeometryRecoveryPolicy, GroupId, GroupMoveTarget, LayoutNode, MonitorWorkArea, PanelCatalog,
+    PanelId, PanelSpec, Rect, Size, SplitGroup, SplitSide, TabGroup, TransactionError, WindowId,
+    Workspace, WorkspaceCommand, WorkspaceCommandPlan, recover_window_geometry,
 };
 
 const MAIN_A: PanelId = PanelId(1);
@@ -404,4 +404,55 @@ fn wsf_nested_collapsed_branch_retains_last_float_until_branch_moves_out() {
     assert!(node_has_panel(workspace.main(), FLOAT_A));
     assert!(node_has_panel(workspace.main(), FLOAT_B));
     assert!(node_has_panel(workspace.main(), FLOAT_C));
+}
+
+#[test]
+fn wsf_delayed_restore_interrupted_by_maximize_is_one_shot_and_snapshot_authoritative() {
+    let panels = catalog();
+    let snapshot = fixture();
+    let mut delayed = DelayedRestorePlan::new(
+        snapshot.clone(),
+        77,
+        DelayedRestoreConditions::welcome_active(),
+    )
+    .expect("delayed restore plan");
+    let mut live = fixture();
+
+    let mut maximize = live.begin_transaction();
+    maximize
+        .maximize_group(&panels, WindowId::MAIN, GroupId(2))
+        .expect("maximize interruption");
+    assert_eq!(maximize.commit(&mut live, &panels), Ok(1));
+    assert_eq!(
+        live.maximized_groups().get(&WindowId::MAIN),
+        Some(&GroupId(2)),
+        "interruption is visible before restore consumption"
+    );
+
+    let DelayedRestoreConsumeResult::Consumed {
+        workspace: restored,
+    } = delayed.consume(77)
+    else {
+        panic!("first restore consumption must yield the snapshot")
+    };
+    assert_eq!(restored, snapshot);
+    let restore = WorkspaceCommandPlan::single(WorkspaceCommand::ResetToWorkspace {
+        workspace: Box::new(restored),
+    });
+    let mut transaction = live.begin_transaction();
+    restore
+        .execute(&mut transaction, &panels)
+        .expect("stage snapshot restore");
+    assert_eq!(transaction.commit(&mut live, &panels), Ok(2));
+
+    assert!(live.maximized_groups().is_empty());
+    assert_eq!(live.main(), snapshot.main());
+    assert_eq!(live.floats(), snapshot.floats());
+    assert_eq!(live.closed_items(), snapshot.closed_items());
+    assert_eq!(live.floats().len(), 1, "restore did not duplicate floats");
+    assert_eq!(
+        delayed.consume(77),
+        DelayedRestoreConsumeResult::AlreadyConsumed,
+        "retry after interruption cannot launch a second restore"
+    );
 }
