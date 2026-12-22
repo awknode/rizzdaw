@@ -709,6 +709,19 @@ fn import_row(s: &mut Studio, path: &Path) {
     }
 }
 
+#[cfg(feature = "manifold-experimental")]
+pub(super) fn import_grain_print(
+    s: &mut Studio,
+    file: &rizzdaw_rune::controller::manifold::grain_voice::print::Published,
+    tick: i64,
+) -> anyhow::Result<()> {
+    s.song
+        .ctl
+        .start_grain_import(file, tick, s.browser.preview.peak_cache())?;
+    s.notice = "Importing grain WAV to arrangement on a new track".into();
+    Ok(())
+}
+
 pub fn start_file_import(
     s: &mut Studio,
     path: &Path,

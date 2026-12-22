@@ -6,8 +6,9 @@ use anyhow::{Context, Result, bail, ensure};
 use rizz_core::{MediaId, ProjectId};
 use std::{
     fs::{self, File},
-    io::{BufWriter, ErrorKind},
+    io::{BufWriter, ErrorKind, Read, Seek},
     path::Path,
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -132,17 +133,19 @@ fn render(mut voice: GrainVoice, rate: u32, edges: &[Edge], file: File) -> Resul
     Ok(())
 }
 
-/// Keep the original file and directory pinned until Studio hands the ordinary
-/// project path to the browser. Neither handle grants permission to unlink it.
-pub struct Published {
+/// The browser worker holds a strong pin through verified snapshot capture.
+pub struct Published(pub(in crate::controller) Arc<Receipt>);
+
+pub(in crate::controller) struct Receipt {
     dest: Destination,
     pin: File,
     length: u64,
     modified: SystemTime,
+    pub(in crate::controller) hash: blake3::Hash,
 }
 
-impl Published {
-    pub fn import_path(&self) -> Result<&Path> {
+impl Receipt {
+    pub(in crate::controller) fn check(&self) -> Result<&Path> {
         self.dest.check()?;
         let path = Path::new(self.dest.absolute()?);
         Scratch::verify_file(&self.pin, path).context("Grain WAV replaced · import skipped")?;
@@ -152,6 +155,12 @@ impl Published {
             "Grain WAV changed · import skipped"
         );
         Ok(path)
+    }
+}
+
+impl Published {
+    pub fn import_path(&self) -> Result<&Path> {
+        self.0.check()
     }
 }
 
@@ -196,17 +205,28 @@ pub fn write(
     let stem = MediaId::new().to_string();
     let mut dest = Destination::new(project, owner, &format!("Grain {stem}-0.wav"))?;
     let (stage, file) = dest.scratch()?;
-    let pin = file.try_clone()?;
+    let mut pin = file.try_clone()?;
     render(voice, rate, &edges, file)?;
     let meta = pin.metadata()?;
+    // Hound backpatches the header. Hash the finalized private file via the
+    // original open handle, before the public name exists, on the print worker.
+    let length = meta.len();
+    ensure!(length <= 64 << 20, "Grain print exceeds import limit");
+    pin.rewind()?;
+    let mut digest = blake3::Hasher::new();
+    ensure!(
+        std::io::copy(&mut (&pin).take(length + 1), &mut digest)? == length,
+        "Grain print changed during verification"
+    );
     publish(&stage, &mut dest, &stem)?;
     drop(stage);
-    let published = Published {
+    let published = Published(Arc::new(Receipt {
         dest,
         pin,
-        length: meta.len(),
+        length,
         modified: meta.modified()?,
-    };
+        hash: digest.finalize(),
+    }));
     published.import_path()?;
     Ok(published)
 }

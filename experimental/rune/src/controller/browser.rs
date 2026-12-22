@@ -102,15 +102,61 @@ fn validate_browser_target(doc: &Document, extensions: &Extensions, track: Track
     Ok(())
 }
 
-fn prepare_import(
+struct ImportSource {
     path: PathBuf,
+    #[cfg(feature = "manifold-experimental")]
+    grain: Option<Arc<super::manifold::grain_voice::print::Receipt>>,
+}
+
+impl ImportSource {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            #[cfg(feature = "manifold-experimental")]
+            grain: None,
+        }
+    }
+
+    #[cfg(feature = "manifold-experimental")]
+    fn printed(file: &super::manifold::grain_voice::print::Published) -> Result<Self> {
+        Ok(Self {
+            path: file.import_path()?.to_owned(),
+            grain: Some(Arc::clone(&file.0)),
+        })
+    }
+
+    fn import_path(&self) -> Result<PathBuf> {
+        let path = self.path.canonicalize()?;
+        #[cfg(feature = "manifold-experimental")]
+        if let Some(grain) = &self.grain {
+            // Preserve the browser's canonical spelling (including verbatim
+            // Windows paths), but never save a redirected media reference.
+            ensure!(
+                rizz_persist::paths::canonical_path(&path)? == grain.check()?,
+                "Grain WAV redirected · import skipped"
+            );
+        }
+        Ok(path)
+    }
+
+    fn expected_hash(&self, path: &Path) -> Result<blake3::Hash> {
+        #[cfg(feature = "manifold-experimental")]
+        if let Some(grain) = &self.grain {
+            return Ok(grain.hash);
+        }
+        Ok(rizz_media::hash_file(path)?)
+    }
+}
+
+fn prepare_import(
+    source: ImportSource,
     media_id: MediaId,
     engine_rate: u32,
     project_dir: Option<PathBuf>,
     budget: u64,
     peaks: Option<Arc<PeakCache>>,
 ) -> Result<PreparedImport> {
-    let path = path.canonicalize()?;
+    let path = source.import_path()?;
     let absolute = path.to_str().context("Import path must be UTF-8")?;
     let probe = super::ingest::probe_import_path(&path)?;
     ensure!(
@@ -135,7 +181,7 @@ fn prepare_import(
         .and_then(|n| n.checked_mul(4 * u64::from(probe.channels.min(2))))
         .context("Import too large")?;
     ensure!(decoded_cost <= budget, "Resident import budget exhausted");
-    let hash = rizz_media::hash_file(&path)?;
+    let hash = source.expected_hash(&path)?;
     let mut media = rizz_core::MediaRef::new(
         media_id,
         absolute,
@@ -151,6 +197,10 @@ fn prepare_import(
         media = media.with_path_relative(Some(name.replace(std::path::MAIN_SEPARATOR, "/")));
     }
     let snapshot = VerifiedSnapshot::capture(&path, &media, probe.size.min(budget))?;
+    #[cfg(feature = "manifold-experimental")]
+    if let Some(grain) = &source.grain {
+        grain.check()?;
+    }
     ensure!(
         snapshot.bytes().len() as u64 == probe.size
             && super::ingest::probe_matches(&probe, Cursor::new(snapshot.bytes()), probe.size),
@@ -191,12 +241,34 @@ impl DocumentController {
         tick: i64,
         peaks: Option<Arc<PeakCache>>,
     ) -> Result<()> {
+        self.dispatch_import(ImportSource::new(path), track, tick, peaks)
+    }
+
+    /// A printed grain always goes onto a new arrangement lane. Take the
+    /// publication itself so a copied pathname cannot drop verification.
+    #[cfg(feature = "manifold-experimental")]
+    pub fn start_grain_import(
+        &mut self,
+        file: &super::manifold::grain_voice::print::Published,
+        tick: i64,
+        peaks: Arc<PeakCache>,
+    ) -> Result<()> {
+        self.dispatch_import(ImportSource::printed(file)?, None, tick, Some(peaks))
+    }
+
+    fn dispatch_import(
+        &mut self,
+        source: ImportSource,
+        track: Option<TrackId>,
+        tick: i64,
+        peaks: Option<Arc<PeakCache>>,
+    ) -> Result<()> {
         ensure!(
             self.browser_import.is_none(),
             "Another browser import is still running"
         );
         ensure!(tick >= 0, "Negative import position");
-        ensure!(path.to_str().is_some(), "Import path must be UTF-8");
+        ensure!(source.path.to_str().is_some(), "Import path must be UTF-8");
         self.audio.ensure_ready()?;
         if let Some(track) = track {
             validate_browser_target(self.project(), &self.extensions, track)?;
@@ -204,7 +276,6 @@ impl DocumentController {
         let media = MediaId::new();
         let clip = ClipId::new();
         let new_track = TrackId::new();
-        let worker_path = path.to_path_buf();
         let project_dir = self.source.parent().map(Path::to_path_buf);
         let rate = self.audio.map.sample_rate();
         let budget = self.import_remaining;
@@ -212,7 +283,7 @@ impl DocumentController {
         std::thread::Builder::new()
             .name("rune-browser-import".into())
             .spawn(move || {
-                let outcome = prepare_import(worker_path, media, rate, project_dir, budget, peaks)
+                let outcome = prepare_import(source, media, rate, project_dir, budget, peaks)
                     .map_err(|e| format!("{e:#}"));
                 let _ = tx.send(outcome);
             })
@@ -392,6 +463,70 @@ impl DocumentController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "manifold-experimental")]
+    #[test]
+    fn grain_handoff_verifies_the_print_after_the_publisher_drops() -> Result<()> {
+        use crate::controller::manifold::grain_voice::{GrainVoice, print};
+        use std::fs;
+
+        let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+        let project = DocumentController::create(&folder.path().join("Print.rizz"))?;
+        let rate = 48_000;
+        let voice = GrainVoice::prepare([0.25, -0.125].repeat(4_800), rate, rate)?;
+        let published = print::write(
+            voice,
+            rate,
+            &[print::Note {
+                start: 0,
+                end: 12_000,
+                pitch: 60,
+                velocity: 0.5,
+            }],
+            &project,
+            rizz_core::ProjectId::new(),
+        )?;
+        let path = published.import_path()?.to_owned();
+        assert!(ImportSource::new(&path).grain.is_none());
+        let bytes = fs::read(&path)?;
+        let original = blake3::hash(&bytes);
+        // Split dispatch and worker entry deterministically, without a sleep.
+        let intact = ImportSource::printed(&published)?;
+        let changed = ImportSource::printed(&published)?;
+        let swapped = ImportSource::printed(&published)?;
+        drop(published);
+        let prepare = |source| prepare_import(source, MediaId::new(), rate, None, 64 << 20, None);
+        assert_eq!(prepare(intact)?.output.hash, original);
+
+        // Same object, valid stereo WAV, same size and restored write time.
+        // The metadata guard alone must not authorize this content.
+        let modified = fs::metadata(&path)?.modified()?;
+        let mut other = bytes.clone();
+        let last = other.len() - 4;
+        other[last..].copy_from_slice(&0.25_f32.to_le_bytes());
+        assert_ne!(other, bytes);
+        fs::write(&path, &other)?;
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(modified)?;
+        changed.grain.as_ref().unwrap().check()?;
+        let error = prepare(changed).err().context("accepted altered print")?;
+        assert!(
+            error.to_string().contains("Content hash changed"),
+            "{error:#}"
+        );
+
+        fs::rename(&path, folder.path().join("moved.wav"))?;
+        fs::write(&path, &other)?;
+        assert!(prepare(swapped).is_err());
+        // A later ordinary import of that filename has no stale approval.
+        let ordinary = ImportSource::new(&path);
+        assert!(ordinary.grain.is_none());
+        assert_eq!(prepare(ordinary)?.output.hash, blake3::hash(&other));
+        assert_eq!(fs::read(path)?, other);
+        Ok(())
+    }
 
     fn write_import_wav(path: &Path, frames: usize) {
         let spec = hound::WavSpec {

@@ -315,10 +315,8 @@ fn finish(s: &mut Studio, job: Job) -> Result<()> {
             state.ready = Some(stamp);
         }
         Output::Printed(file, tick) => {
-            let path = file
-                .import_path()
-                .context("Grain WAV unavailable · import skipped")?;
-            browser::start_file_import(s, path, None, tick, browser::ImportDestination::Arrange);
+            browser::import_grain_print(s, &file, tick)
+                .context("Grain WAV saved in Rune Media · import skipped")?;
             s.grain_panel.instrument.message = "WAV saved in Rune Media · see import status".into();
         }
     }
