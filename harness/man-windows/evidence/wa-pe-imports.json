@@ -1,0 +1,178 @@
+{
+  "timestamp": "2026-12-22T01:08:55-0500",
+  "candidate": "retained RC1 extraction",
+  "executables": {
+    "studio.exe": {
+      "machine": "0x8664",
+      "pe32plus": true,
+      "imported_dlls": [
+        "KERNEL32.dll",
+        "USER32.dll",
+        "VCRUNTIME140.dll",
+        "advapi32.dll",
+        "api-ms-win-core-handle-l1-1-0.dll",
+        "api-ms-win-core-path-l1-1-0.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "api-ms-win-core-winrt-error-l1-1-0.dll",
+        "api-ms-win-core-winrt-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "bcryptprimitives.dll",
+        "combase.dll",
+        "comctl32.dll",
+        "dwmapi.dll",
+        "dwrite.dll",
+        "dxgi.dll",
+        "gdi32.dll",
+        "imm32.dll",
+        "iphlpapi.dll",
+        "kernel32.dll",
+        "mmdevapi.dll",
+        "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "setupapi.dll",
+        "shell32.dll",
+        "shlwapi.dll",
+        "user32.dll",
+        "uxtheme.dll",
+        "winmm.dll",
+        "ws2_32.dll"
+      ],
+      "import_dll_count": 36
+    },
+    "rizzdaw.exe": {
+      "machine": "0x8664",
+      "pe32plus": true,
+      "imported_dlls": [
+        "VCRUNTIME140.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "api-ms-win-core-winrt-error-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "bcryptprimitives.dll",
+        "combase.dll",
+        "dwmapi.dll",
+        "dxgi.dll",
+        "gdi32.dll",
+        "imm32.dll",
+        "kernel32.dll",
+        "mmdevapi.dll",
+        "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "opengl32.dll",
+        "setupapi.dll",
+        "shell32.dll",
+        "uiautomationcore.dll",
+        "user32.dll",
+        "uxtheme.dll",
+        "winmm.dll",
+        "ws2_32.dll"
+      ],
+      "import_dll_count": 28
+    },
+    "rizzdaw-cli.exe": {
+      "machine": "0x8664",
+      "pe32plus": true,
+      "imported_dlls": [
+        "KERNEL32.dll",
+        "USER32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "bcryptprimitives.dll",
+        "combase.dll",
+        "kernel32.dll",
+        "ntdll.dll",
+        "shell32.dll",
+        "user32.dll"
+      ],
+      "import_dll_count": 16
+    }
+  },
+  "dll_union": [
+    "KERNEL32.dll",
+    "USER32.dll",
+    "VCRUNTIME140.dll",
+    "advapi32.dll",
+    "api-ms-win-core-handle-l1-1-0.dll",
+    "api-ms-win-core-path-l1-1-0.dll",
+    "api-ms-win-core-synch-l1-2-0.dll",
+    "api-ms-win-core-winrt-error-l1-1-0.dll",
+    "api-ms-win-core-winrt-l1-1-0.dll",
+    "api-ms-win-crt-heap-l1-1-0.dll",
+    "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-math-l1-1-0.dll",
+    "api-ms-win-crt-runtime-l1-1-0.dll",
+    "api-ms-win-crt-stdio-l1-1-0.dll",
+    "api-ms-win-crt-string-l1-1-0.dll",
+    "bcryptprimitives.dll",
+    "combase.dll",
+    "comctl32.dll",
+    "dwmapi.dll",
+    "dwrite.dll",
+    "dxgi.dll",
+    "gdi32.dll",
+    "imm32.dll",
+    "iphlpapi.dll",
+    "kernel32.dll",
+    "mmdevapi.dll",
+    "ntdll.dll",
+    "ole32.dll",
+    "oleaut32.dll",
+    "opengl32.dll",
+    "setupapi.dll",
+    "shell32.dll",
+    "shlwapi.dll",
+    "uiautomationcore.dll",
+    "user32.dll",
+    "uxtheme.dll",
+    "winmm.dll",
+    "ws2_32.dll"
+  ],
+  "non_system32_note": "all imports expected to be Windows system DLLs; any other dependency would require bundling and notice",
+  "system32_probe": {
+    "vcruntime140.dll": {
+      "in_system32": true,
+      "bytes": 178616
+    },
+    "advapi32.dll": {
+      "in_system32": true,
+      "bytes": 795272
+    },
+    "opengl32.dll": {
+      "in_system32": true,
+      "bytes": 983040
+    },
+    "uiautomationcore.dll": {
+      "in_system32": true,
+      "bytes": 4300800
+    }
+  },
+  "vcruntime_bundled_in_zip": false,
+  "notice_runtime_mentions": [
+    [
+      "THIRD_PARTY_LICENSES.md",
+      "msvc"
+    ],
+    [
+      "THIRD_PARTY_LICENSES_RUNE.md",
+      "msvc"
+    ]
+  ],
+  "wa_conclusion": "All imports are Windows system DLLs except VCRUNTIME140.dll (MSVC runtime, present in System32 on this machine; not bundled in either zip \u2014 same as accepted 0.9.2 state, no new dependency delta). advapi32/opengl32/uiautomationcore are stock Windows DLLs. Notices already verified 27/27 strict in the 0.9.2 cycle."
+}
