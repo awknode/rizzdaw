@@ -231,3 +231,56 @@ fn retrigger_model_matches_gate_start_and_legato_inverse_law() {
     let expected = (shape_inverse(0.5, 100.0) * 24_000.0).round() as u64;
     assert_eq!(legato.legato_initial_frame, Some(expected));
 }
+
+#[test]
+fn eq8_meter_frequency_map_is_64_log_bins_20hz_to_20khz() {
+    assert_eq!(EQ8_RESPONSE_BINS, 64);
+    assert_eq!(eq8_meter_frequency_hz(0), Some(20.0));
+    assert_eq!(eq8_meter_frequency_hz(63), Some(20_000.0));
+    assert_eq!(eq8_meter_frequency_hz(64), None);
+    let expected_ratio = 1000.0f32.powf(1.0 / 63.0);
+    for band in 1..64 {
+        let ratio =
+            eq8_meter_frequency_hz(band).unwrap() / eq8_meter_frequency_hz(band - 1).unwrap();
+        assert!(
+            (ratio - expected_ratio).abs() < 0.00001,
+            "band {band} ratio {ratio}"
+        );
+    }
+}
+
+#[test]
+fn eq8_factory_meter_matches_direct_db_response_at_required_rates() {
+    for rate in FW4A_SAMPLE_RATES {
+        let vector = measure_eq8_meter_vector(rate).expect("EQ8 vector");
+        assert!(vector.all_finite);
+        assert!(vector.meter_at_bin_count_unavailable);
+        assert_eq!(vector.max_abs_direct_delta, 0.0);
+        assert_eq!(vector.first_frequency_hz, 20.0);
+        assert_eq!(vector.last_frequency_hz, 20_000.0);
+        assert!(vector.min_log_ratio > 1.0);
+        assert!((vector.max_log_ratio - vector.min_log_ratio).abs() < 0.00001);
+        assert!(vector.meter_db[0] > 0.0, "low-shelf boost is positive dB");
+        assert!(vector.meter_db[0] > vector.meter_db[63]);
+    }
+}
+
+#[test]
+fn multiband_dynamics_meter_signs_are_upward_positive_and_downward_negative() {
+    for rate in FW4A_SAMPLE_RATES {
+        let vector = measure_dynamics_meter_vector(rate).expect("dynamics vector");
+        assert!(
+            vector.quiet_mid_positive,
+            "quiet mid signs {:?}",
+            vector.quiet_db
+        );
+        assert!(
+            vector.loud_mid_negative,
+            "loud mid signs {:?}",
+            vector.loud_db
+        );
+        assert_eq!(vector.quiet_signs[1], 1);
+        assert_eq!(vector.loud_signs[1], -1);
+        assert!(vector.meter_band3_unavailable);
+    }
+}

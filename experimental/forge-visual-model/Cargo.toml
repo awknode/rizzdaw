@@ -9,5 +9,10 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "Pure graphical Forge envelope geometry and inverse gesture model"
 
+[dependencies]
+manifold-node = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02" }
+manifold-pack-spectral = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02", default-features = false }
+manifold-pack-fx = { git = "https://github.com/ShamanicArts/manifold.git", rev = "8c14b6a11244e1106467c0eccd4d72ed6c41aa02", default-features = false }
+
 [lints.rust]
 unsafe_code = "forbid"

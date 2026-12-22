@@ -568,5 +568,171 @@ pub fn retrigger_visual_state(
     }
 }
 
+/// Sample rates required for FW4a vector qualification.
+pub const FW4A_SAMPLE_RATES: [u32; 3] = [44_100, 48_000, 96_000];
+
+pub use manifold_pack_spectral::pack::EQ8_RESPONSE_BINS;
+
+/// Exact upstream EQ8 meter-bin frequency map: 20 Hz..20 kHz, log-spaced by
+/// `1000^(band/(bins-1))`. Returns `None` outside the published meter domain.
+pub fn eq8_meter_frequency_hz(band: usize) -> Option<f32> {
+    if band >= EQ8_RESPONSE_BINS {
+        return None;
+    }
+    Some(20.0 * 1000.0_f32.powf(band as f32 / (EQ8_RESPONSE_BINS - 1) as f32))
+}
+
+/// Machine vector comparing the actual upstream EQ8 factory meter binding to
+/// the upstream direct response query at the same frequency. Values are dB.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eq8MeterVector {
+    pub sample_rate_hz: u32,
+    pub meter_db: [f32; EQ8_RESPONSE_BINS],
+    pub direct_db: [f32; EQ8_RESPONSE_BINS],
+    pub max_abs_direct_delta: f32,
+    pub first_frequency_hz: f32,
+    pub last_frequency_hz: f32,
+    pub min_log_ratio: f32,
+    pub max_log_ratio: f32,
+    pub all_finite: bool,
+    pub meter_at_bin_count_unavailable: bool,
+}
+
+/// Measure an actual upstream EQ8 factory node after enabling band1 low shelf
+/// at 150 Hz with +12 dB gain and resetting smoothing state to target.
+pub fn measure_eq8_meter_vector(sample_rate_hz: u32) -> Option<Eq8MeterVector> {
+    use manifold_node::CustomNodeFactory;
+    use manifold_pack_spectral::eq8::{self, Eq8};
+
+    let sample_rate = sample_rate_hz as f32;
+    let config = manifold_node::CustomNodeConfig::new();
+    let factory = manifold_pack_spectral::pack::eq8_factory();
+    let mut node = factory.prepare(&config, sample_rate, 128).ok()?;
+    for (id, value) in [(0, 1.0), (2, 150.0), (3, 12.0)] {
+        if !node.set_parameter(id, value) {
+            return None;
+        }
+    }
+    node.reset();
+
+    let mut direct = Eq8::new(sample_rate, eq8::defaults());
+    for (id, value) in [(0, 1.0), (2, 150.0), (3, 12.0)] {
+        if !direct.set_parameter(id, value) {
+            return None;
+        }
+    }
+    direct.reset();
+
+    let mut meter_db = [f32::NAN; EQ8_RESPONSE_BINS];
+    let mut direct_db = [f32::NAN; EQ8_RESPONSE_BINS];
+    let mut max_abs_direct_delta = 0.0f32;
+    let mut all_finite = true;
+    for band in 0..EQ8_RESPONSE_BINS {
+        let meter = node.meter(band)?;
+        let frequency = eq8_meter_frequency_hz(band)?;
+        let direct_value = direct.response_db_at(frequency)?;
+        meter_db[band] = meter;
+        direct_db[band] = direct_value;
+        max_abs_direct_delta = max_abs_direct_delta.max((meter - direct_value).abs());
+        all_finite &= meter.is_finite() && direct_value.is_finite();
+    }
+    let mut min_log_ratio = f32::INFINITY;
+    let mut max_log_ratio = 0.0f32;
+    for band in 1..EQ8_RESPONSE_BINS {
+        let ratio = eq8_meter_frequency_hz(band)? / eq8_meter_frequency_hz(band - 1)?;
+        min_log_ratio = min_log_ratio.min(ratio);
+        max_log_ratio = max_log_ratio.max(ratio);
+    }
+    Some(Eq8MeterVector {
+        sample_rate_hz,
+        meter_db,
+        direct_db,
+        max_abs_direct_delta,
+        first_frequency_hz: eq8_meter_frequency_hz(0)?,
+        last_frequency_hz: eq8_meter_frequency_hz(EQ8_RESPONSE_BINS - 1)?,
+        min_log_ratio,
+        max_log_ratio,
+        all_finite,
+        meter_at_bin_count_unavailable: node.meter(EQ8_RESPONSE_BINS).is_none(),
+    })
+}
+
+fn dynamics_sign(value: f32) -> i8 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Real multiband-dynamics meter vectors for one quiet and one loud 1 kHz
+/// stereo sine. Values are signed dB: upward expansion positive, downward
+/// compression negative.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicsMeterVector {
+    pub sample_rate_hz: u32,
+    pub quiet_db: [f32; 3],
+    pub loud_db: [f32; 3],
+    pub quiet_signs: [i8; 3],
+    pub loud_signs: [i8; 3],
+    pub quiet_mid_positive: bool,
+    pub loud_mid_negative: bool,
+    pub meter_band3_unavailable: bool,
+}
+
+fn measure_dynamics_once(sample_rate_hz: u32, amplitude: f32) -> Option<([f32; 3], bool)> {
+    use manifold_pack_fx::multiband_dynamics::{
+        MultibandDynamics, PARAM_ATTACK_MS, PARAM_DOWN_RATIO, PARAM_RELEASE_MS, PARAM_THRESHOLD_DB,
+        PARAM_UP_DEPTH,
+    };
+
+    let sample_rate = sample_rate_hz as f32;
+    let mut node = MultibandDynamics::new(sample_rate);
+    for (id, value) in [
+        (PARAM_THRESHOLD_DB, -16.0),
+        (PARAM_DOWN_RATIO, 8.0),
+        (PARAM_UP_DEPTH, 0.85),
+        (PARAM_ATTACK_MS, 1.0),
+        (PARAM_RELEASE_MS, 50.0),
+    ] {
+        if !node.set_parameter(id, value) {
+            return None;
+        }
+    }
+    let frames = (sample_rate_hz / 10).max(1) as usize;
+    let input: Vec<f32> = (0..frames)
+        .map(|index| {
+            amplitude * (std::f32::consts::TAU * 1_000.0 * index as f32 / sample_rate).sin()
+        })
+        .collect();
+    let mut left = vec![0.0; frames];
+    let mut right = vec![0.0; frames];
+    node.process_planar([&input, &input], [&mut left, &mut right]);
+    let mut values = [0.0; 3];
+    for (band, value) in values.iter_mut().enumerate() {
+        *value = node.meter(band)?;
+    }
+    Some((values, node.meter(3).is_none()))
+}
+
+pub fn measure_dynamics_meter_vector(sample_rate_hz: u32) -> Option<DynamicsMeterVector> {
+    let (quiet_db, quiet_outside) = measure_dynamics_once(sample_rate_hz, 0.008)?;
+    let (loud_db, loud_outside) = measure_dynamics_once(sample_rate_hz, 0.75)?;
+    let quiet_signs = quiet_db.map(dynamics_sign);
+    let loud_signs = loud_db.map(dynamics_sign);
+    Some(DynamicsMeterVector {
+        sample_rate_hz,
+        quiet_db,
+        loud_db,
+        quiet_signs,
+        loud_signs,
+        quiet_mid_positive: quiet_db[1] > 0.0,
+        loud_mid_negative: loud_db[1] < 0.0,
+        meter_band3_unavailable: quiet_outside && loud_outside,
+    })
+}
+
 #[cfg(test)]
 mod tests;
