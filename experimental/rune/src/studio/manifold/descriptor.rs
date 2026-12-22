@@ -329,3 +329,291 @@ mod tests {
         assert_eq!(param("brightness").unwrap().readout(0.72), "0.72");
     }
 }
+
+// ---------------------------------------------------------------------------
+// U03 — reusable runtime descriptor layer (lab `1347cc9b` contract)
+// ---------------------------------------------------------------------------
+
+/// Presentation scale of a control. `None` in source metadata means unknown;
+/// unknown scale falls back to linear presentation and is disclosed as such.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    Linear,
+    Log,
+}
+
+/// One control of a runtime descriptor set, mirroring the lab contract:
+/// controls retain id/key/label/min/max/default/discrete plus the exporter's
+/// *explicitly nullable* unit, scale, step, choices, smoothing and
+/// automatable. `None` means unknown — never a guessed value. Binding is by
+/// `key` within the instance, never by position, label or numeric id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlDescriptor {
+    pub id: u32,
+    pub key: String,
+    pub label: String,
+    pub min: Option<f32>,
+    pub max: Option<f32>,
+    pub default: Option<f32>,
+    pub discrete: bool,
+    pub unit: Option<String>,
+    pub scale: Option<Scale>,
+    pub step: Option<f32>,
+    /// (value, stable token) pairs; labels/order are irrelevant to lookup.
+    pub choices: Option<Vec<(f32, String)>>,
+    pub smoothing_ms: Option<f32>,
+    pub automatable: Option<bool>,
+    pub help: String,
+}
+
+impl ControlDescriptor {
+    /// Full-fidelity conversion of a static plucked-string parameter: every
+    /// field known, nothing null.
+    pub fn from_static(p: &Param) -> Self {
+        Self {
+            id: p.index as u32,
+            key: p.key.to_owned(),
+            label: p.label.to_owned(),
+            min: Some(p.min),
+            max: Some(p.max),
+            default: Some(p.default),
+            discrete: false,
+            unit: p.unit.map(str::to_owned),
+            scale: Some(Scale::Linear),
+            step: Some(p.step),
+            choices: None,
+            smoothing_ms: None,
+            automatable: Some(true),
+            help: p.help.to_owned(),
+        }
+    }
+
+    /// A control is slider-presentable only when its numeric domain is fully
+    /// known. Unknown min/max renders as inert inspection text — reading is
+    /// always safe, mutation requires the domain.
+    pub fn slider_presentable(&self) -> bool {
+        self.min.is_some() && self.max.is_some()
+    }
+
+    /// Coarse step: the exporter's explicit step, or the disclosed fallback
+    /// of 1/100 of the known span. Never invented when the span is unknown.
+    pub fn coarse_step(&self) -> Option<f32> {
+        if let Some(step) = self.step {
+            return Some(step);
+        }
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => Some((max - min) / 100.0),
+            _ => None,
+        }
+    }
+
+    pub fn in_range(&self, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => value >= min && value <= max,
+            // Unknown domain: any finite value is inspectable but not
+            // range-certifiable.
+            _ => true,
+        }
+    }
+
+    pub fn clamp(&self, value: f32) -> f32 {
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => value.clamp(min, max),
+            _ => value,
+        }
+    }
+
+    pub fn fraction(&self, value: f32) -> f32 {
+        match (self.min, self.max) {
+            (Some(min), Some(max)) if max > min => {
+                ((self.clamp(value) - min) / (max - min)).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    }
+
+    pub fn readout(&self, value: f32) -> String {
+        // Choice controls read out the stable token when the value matches
+        // one exactly.
+        if let Some(choices) = &self.choices
+            && let Some((_, token)) = choices.iter().find(|(v, _)| *v == value)
+        {
+            return token.clone();
+        }
+        let two = format!("{:.2}", value);
+        let body = if two.parse::<f32>() == Ok(value) {
+            two
+        } else {
+            format!("{}", value)
+        };
+        match &self.unit {
+            Some(unit) => format!("{} {}", body, unit),
+            None => body,
+        }
+    }
+}
+
+/// Validate a runtime descriptor set. Duplicate keys or ids cannot be
+/// repaired by fallback — the whole set is rejected and the panel renders
+/// plain inert text rows in key order, per the lab contract.
+pub fn validate_set(set: &[ControlDescriptor]) -> Result<(), SetError> {
+    for (i, a) in set.iter().enumerate() {
+        for b in &set[i + 1..] {
+            if a.key == b.key {
+                return Err(SetError::DuplicateKey(a.key.clone()));
+            }
+            if a.id == b.id {
+                return Err(SetError::DuplicateId(a.id));
+            }
+        }
+        if a.key.len() > 128 || !a.key.chars().all(|c| !c.is_control()) {
+            return Err(SetError::InvalidKey(a.key.clone()));
+        }
+    }
+    if set.len() > 256 {
+        return Err(SetError::TooMany(set.len()));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetError {
+    DuplicateKey(String),
+    DuplicateId(u32),
+    InvalidKey(String),
+    TooMany(usize),
+}
+
+/// The certified plucked-string descriptor set as runtime descriptors.
+pub fn plucked_string_set() -> Vec<ControlDescriptor> {
+    PARAMS.iter().map(ControlDescriptor::from_static).collect()
+}
+
+/// How one control row may render, given what its metadata actually
+/// supplies. Unknown metadata degrades presentation honestly instead of
+/// fabricating mutation paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    /// Full domain known: interactive slider with exact entry.
+    Slider,
+    /// Declared choices: interactive stepping through stable tokens.
+    Choice,
+    /// Domain unknown: inert inspection text. Reading is safe; there is no
+    /// mutation path because none can be certified.
+    InertText,
+}
+
+pub fn row_kind(d: &ControlDescriptor) -> RowKind {
+    if d.choices.as_ref().is_some_and(|c| !c.is_empty()) {
+        return RowKind::Choice;
+    }
+    if d.slider_presentable() {
+        RowKind::Slider
+    } else {
+        RowKind::InertText
+    }
+}
+
+#[cfg(test)]
+mod u03_tests {
+    use super::*;
+
+    fn unknown_meta() -> ControlDescriptor {
+        // A core parameter whose exporter metadata is entirely unknown.
+        ControlDescriptor {
+            id: 0,
+            key: "param_0".to_owned(),
+            label: "param_0".to_owned(),
+            min: None,
+            max: None,
+            default: None,
+            discrete: false,
+            unit: None,
+            scale: None,
+            step: None,
+            choices: None,
+            smoothing_ms: None,
+            automatable: None,
+            help: String::new(),
+        }
+    }
+
+    #[test]
+    fn unknown_metadata_is_inspectable_not_slider_presentable() {
+        let c = unknown_meta();
+        assert!(!c.slider_presentable(), "unknown domain blocks mutation presentation");
+        assert!(c.in_range(3.5), "finite values stay inspectable");
+        assert!(!c.in_range(f32::NAN));
+        assert_eq!(c.coarse_step(), None, "no invented step");
+        assert_eq!(c.readout(2.5), "2.50");
+    }
+
+    #[test]
+    fn unknown_step_falls_back_to_span_disclosed() {
+        let mut c = unknown_meta();
+        c.min = Some(0.0);
+        c.max = Some(2.0);
+        assert!(c.slider_presentable());
+        assert_eq!(c.coarse_step(), Some(0.02), "span/100 fallback");
+        c.step = Some(0.5);
+        assert_eq!(c.coarse_step(), Some(0.5), "explicit step wins");
+    }
+
+    #[test]
+    fn duplicate_keys_reject_whole_set() {
+        let mut set = plucked_string_set();
+        set.push(set[0].clone());
+        assert!(matches!(
+            validate_set(&set),
+            Err(SetError::DuplicateKey(_))
+        ));
+    }
+
+    #[test]
+    fn duplicate_ids_reject_whole_set() {
+        let mut set = plucked_string_set();
+        let mut clone = set[1].clone();
+        clone.key = "different".to_owned();
+        set.push(clone);
+        assert!(matches!(validate_set(&set), Err(SetError::DuplicateId(2))));
+    }
+
+    #[test]
+    fn certified_set_is_valid_and_complete() {
+        let set = plucked_string_set();
+        validate_set(&set).expect("static contract validates");
+        assert_eq!(set.len(), 7);
+        for c in &set {
+            assert!(c.slider_presentable(), "{} fully known", c.key);
+        }
+        // Binding is by key, never position.
+        let decay = set.iter().find(|c| c.key == "decay").unwrap();
+        assert_eq!(decay.unit.as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn row_kind_fallbacks() {
+        let mut c = unknown_meta();
+        assert_eq!(row_kind(&c), RowKind::InertText, "unknown domain is inert");
+        c.min = Some(0.0);
+        c.max = Some(1.0);
+        assert_eq!(row_kind(&c), RowKind::Slider);
+        c.choices = Some(vec![(0.0, "off".to_owned())]);
+        assert_eq!(row_kind(&c), RowKind::Choice, "choices win when declared");
+        // The certified plucked-string set is fully interactive.
+        for d in plucked_string_set() {
+            assert_eq!(row_kind(&d), RowKind::Slider);
+        }
+    }
+
+    #[test]
+    fn choice_controls_read_out_tokens() {
+        let mut c = unknown_meta();
+        c.choices = Some(vec![(0.0, "off".to_owned()), (1.0, "on".to_owned())]);
+        assert_eq!(c.readout(1.0), "on");
+        assert_eq!(c.readout(0.5), "0.50", "non-token values stay numeric");
+    }
+}
