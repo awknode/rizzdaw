@@ -1,0 +1,593 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Anchor Wire Sub",
+      "notes": [
+        {
+          "start": 0,
+          "duration": 1500,
+          "key": 26,
+          "velocity": 62
+        },
+        {
+          "start": 1920,
+          "duration": 900,
+          "key": 33,
+          "velocity": 58
+        },
+        {
+          "start": 2880,
+          "duration": 720,
+          "key": 31,
+          "velocity": 66
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Copperline Electric Bass",
+      "notes": [
+        {
+          "start": 3840,
+          "duration": 300,
+          "key": 34,
+          "velocity": 64
+        },
+        {
+          "start": 4320,
+          "duration": 260,
+          "key": 41,
+          "velocity": 60
+        },
+        {
+          "start": 4800,
+          "duration": 300,
+          "key": 38,
+          "velocity": 68
+        },
+        {
+          "start": 5520,
+          "duration": 260,
+          "key": 46,
+          "velocity": 66
+        },
+        {
+          "start": 6240,
+          "duration": 300,
+          "key": 41,
+          "velocity": 72
+        },
+        {
+          "start": 6720,
+          "duration": 260,
+          "key": 38,
+          "velocity": 76
+        },
+        {
+          "start": 7200,
+          "duration": 220,
+          "key": 34,
+          "velocity": 70
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Prism Reed Pluck",
+      "notes": [
+        {
+          "start": 7680,
+          "duration": 180,
+          "key": 58,
+          "velocity": 62
+        },
+        {
+          "start": 8040,
+          "duration": 180,
+          "key": 65,
+          "velocity": 60
+        },
+        {
+          "start": 8400,
+          "duration": 180,
+          "key": 70,
+          "velocity": 64
+        },
+        {
+          "start": 9120,
+          "duration": 160,
+          "key": 65,
+          "velocity": 70
+        },
+        {
+          "start": 9480,
+          "duration": 160,
+          "key": 72,
+          "velocity": 72
+        },
+        {
+          "start": 9840,
+          "duration": 160,
+          "key": 77,
+          "velocity": 76
+        },
+        {
+          "start": 10560,
+          "duration": 180,
+          "key": 70,
+          "velocity": 74
+        },
+        {
+          "start": 10920,
+          "duration": 180,
+          "key": 65,
+          "velocity": 70
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Vector Reed Articulator",
+      "notes": [
+        {
+          "start": 11520,
+          "duration": 220,
+          "key": 50,
+          "velocity": 58
+        },
+        {
+          "start": 12000,
+          "duration": 220,
+          "key": 57,
+          "velocity": 62
+        },
+        {
+          "start": 12480,
+          "duration": 220,
+          "key": 62,
+          "velocity": 66
+        },
+        {
+          "start": 12960,
+          "duration": 140,
+          "key": 62,
+          "velocity": 76
+        },
+        {
+          "start": 13200,
+          "duration": 140,
+          "key": 65,
+          "velocity": 78
+        },
+        {
+          "start": 13440,
+          "duration": 140,
+          "key": 69,
+          "velocity": 80
+        },
+        {
+          "start": 13920,
+          "duration": 300,
+          "key": 72,
+          "velocity": 74
+        },
+        {
+          "start": 14400,
+          "duration": 180,
+          "key": 65,
+          "velocity": 70
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Aerial Field Atmosphere",
+      "notes": [
+        {
+          "start": 15360,
+          "duration": 1800,
+          "key": 46,
+          "velocity": 42
+        },
+        {
+          "start": 15360,
+          "duration": 1800,
+          "key": 53,
+          "velocity": 44
+        },
+        {
+          "start": 15360,
+          "duration": 1800,
+          "key": 58,
+          "velocity": 42
+        },
+        {
+          "start": 17280,
+          "duration": 1760,
+          "key": 50,
+          "velocity": 48
+        },
+        {
+          "start": 17280,
+          "duration": 1760,
+          "key": 57,
+          "velocity": 50
+        },
+        {
+          "start": 17280,
+          "duration": 1760,
+          "key": 62,
+          "velocity": 48
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Copper Chorus Poly Keys",
+      "notes": [
+        {
+          "start": 19200,
+          "duration": 320,
+          "key": 53,
+          "velocity": 56
+        },
+        {
+          "start": 19200,
+          "duration": 320,
+          "key": 60,
+          "velocity": 54
+        },
+        {
+          "start": 19200,
+          "duration": 320,
+          "key": 64,
+          "velocity": 58
+        },
+        {
+          "start": 20160,
+          "duration": 320,
+          "key": 55,
+          "velocity": 62
+        },
+        {
+          "start": 20160,
+          "duration": 320,
+          "key": 62,
+          "velocity": 60
+        },
+        {
+          "start": 20160,
+          "duration": 320,
+          "key": 66,
+          "velocity": 64
+        },
+        {
+          "start": 21120,
+          "duration": 300,
+          "key": 58,
+          "velocity": 70
+        },
+        {
+          "start": 21120,
+          "duration": 300,
+          "key": 65,
+          "velocity": 68
+        },
+        {
+          "start": 21120,
+          "duration": 300,
+          "key": 69,
+          "velocity": 72
+        },
+        {
+          "start": 22080,
+          "duration": 300,
+          "key": 57,
+          "velocity": 66
+        },
+        {
+          "start": 22080,
+          "duration": 300,
+          "key": 64,
+          "velocity": 64
+        },
+        {
+          "start": 22080,
+          "duration": 300,
+          "key": 68,
+          "velocity": 68
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Meridian Bright Lead",
+      "notes": [
+        {
+          "start": 23040,
+          "duration": 300,
+          "key": 69,
+          "velocity": 62
+        },
+        {
+          "start": 23760,
+          "duration": 280,
+          "key": 72,
+          "velocity": 66
+        },
+        {
+          "start": 24480,
+          "duration": 300,
+          "key": 76,
+          "velocity": 70
+        },
+        {
+          "start": 25200,
+          "duration": 260,
+          "key": 79,
+          "velocity": 78
+        },
+        {
+          "start": 25680,
+          "duration": 260,
+          "key": 81,
+          "velocity": 82
+        },
+        {
+          "start": 26160,
+          "duration": 420,
+          "key": 86,
+          "velocity": 76
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Smoked Glass Lead",
+      "notes": [
+        {
+          "start": 26880,
+          "duration": 620,
+          "key": 57,
+          "velocity": 58
+        },
+        {
+          "start": 27840,
+          "duration": 620,
+          "key": 62,
+          "velocity": 62
+        },
+        {
+          "start": 28800,
+          "duration": 620,
+          "key": 65,
+          "velocity": 68
+        },
+        {
+          "start": 29760,
+          "duration": 760,
+          "key": 69,
+          "velocity": 72
+        },
+        {
+          "start": 30240,
+          "duration": 320,
+          "key": 65,
+          "velocity": 70
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Shuttered Choir Gate",
+      "notes": [
+        {
+          "start": 30720,
+          "duration": 200,
+          "key": 50,
+          "velocity": 48
+        },
+        {
+          "start": 31200,
+          "duration": 200,
+          "key": 50,
+          "velocity": 48
+        },
+        {
+          "start": 31680,
+          "duration": 200,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 32160,
+          "duration": 200,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 32640,
+          "duration": 180,
+          "key": 62,
+          "velocity": 62
+        },
+        {
+          "start": 33120,
+          "duration": 180,
+          "key": 62,
+          "velocity": 62
+        },
+        {
+          "start": 33600,
+          "duration": 180,
+          "key": 66,
+          "velocity": 66
+        },
+        {
+          "start": 34080,
+          "duration": 180,
+          "key": 66,
+          "velocity": 66
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "A7 Horizon Transition",
+      "notes": [
+        {
+          "start": 34560,
+          "duration": 700,
+          "key": 45,
+          "velocity": 42
+        },
+        {
+          "start": 35280,
+          "duration": 700,
+          "key": 52,
+          "velocity": 46
+        },
+        {
+          "start": 36000,
+          "duration": 700,
+          "key": 57,
+          "velocity": 52
+        },
+        {
+          "start": 36720,
+          "duration": 700,
+          "key": 64,
+          "velocity": 58
+        },
+        {
+          "start": 37440,
+          "duration": 880,
+          "key": 69,
+          "velocity": 66
+        },
+        {
+          "start": 37920,
+          "duration": 400,
+          "key": 81,
+          "velocity": 64
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Bloom Grid Percussion",
+      "notes": [
+        {
+          "start": 38400,
+          "duration": 120,
+          "key": 36,
+          "velocity": 68
+        },
+        {
+          "start": 38880,
+          "duration": 70,
+          "key": 42,
+          "velocity": 40
+        },
+        {
+          "start": 39360,
+          "duration": 120,
+          "key": 36,
+          "velocity": 62
+        },
+        {
+          "start": 39840,
+          "duration": 70,
+          "key": 49,
+          "velocity": 46
+        },
+        {
+          "start": 40320,
+          "duration": 120,
+          "key": 36,
+          "velocity": 72
+        },
+        {
+          "start": 40800,
+          "duration": 70,
+          "key": 42,
+          "velocity": 48
+        },
+        {
+          "start": 41280,
+          "duration": 100,
+          "key": 50,
+          "velocity": 62
+        },
+        {
+          "start": 41760,
+          "duration": 100,
+          "key": 53,
+          "velocity": 66
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Velvet Response Performance",
+      "notes": [
+        {
+          "start": 42240,
+          "duration": 220,
+          "key": 62,
+          "velocity": 32
+        },
+        {
+          "start": 42600,
+          "duration": 220,
+          "key": 62,
+          "velocity": 44
+        },
+        {
+          "start": 42960,
+          "duration": 220,
+          "key": 62,
+          "velocity": 56
+        },
+        {
+          "start": 43320,
+          "duration": 220,
+          "key": 62,
+          "velocity": 68
+        },
+        {
+          "start": 43680,
+          "duration": 220,
+          "key": 62,
+          "velocity": 80
+        },
+        {
+          "start": 44040,
+          "duration": 220,
+          "key": 62,
+          "velocity": 92
+        },
+        {
+          "start": 44400,
+          "duration": 260,
+          "key": 65,
+          "velocity": 96
+        },
+        {
+          "start": 44880,
+          "duration": 260,
+          "key": 69,
+          "velocity": 88
+        },
+        {
+          "start": 45360,
+          "duration": 360,
+          "key": 72,
+          "velocity": 76
+        }
+      ]
+    }
+  ]
+}

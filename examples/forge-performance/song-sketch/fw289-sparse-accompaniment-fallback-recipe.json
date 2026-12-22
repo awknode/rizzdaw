@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Copperline Electric Bass",
+      "notes": [
+        {
+          "start": 1440,
+          "duration": 280,
+          "key": 50,
+          "velocity": 58
+        },
+        {
+          "start": 5280,
+          "duration": 280,
+          "key": 46,
+          "velocity": 58
+        },
+        {
+          "start": 9120,
+          "duration": 280,
+          "key": 53,
+          "velocity": 58
+        },
+        {
+          "start": 16800,
+          "duration": 280,
+          "key": 50,
+          "velocity": 62
+        },
+        {
+          "start": 20640,
+          "duration": 280,
+          "key": 46,
+          "velocity": 62
+        },
+        {
+          "start": 24480,
+          "duration": 280,
+          "key": 53,
+          "velocity": 62
+        }
+      ]
+    }
+  ]
+}

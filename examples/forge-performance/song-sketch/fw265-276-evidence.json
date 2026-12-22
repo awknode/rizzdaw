@@ -1,0 +1,2375 @@
+{
+  "schema": 1,
+  "assignment": "FW265-276",
+  "cli": {
+    "commit": "db0b9ff0f86af74bcd9613da0c22f2883f142a3c",
+    "parent": "fd9aff06648565430e978ed7c71cdceccc4c7957",
+    "tree": "a8d1b08d9908f21321e79cd0d6afff1576355b76",
+    "binarySha256": "38ddf6712a1c053764f1a044e516e4d360dfa42da0dd6349763e65f3c94b6719",
+    "version": "rizzdaw-cli 0.9.2",
+    "buildExit": 0,
+    "buildSeconds": 53.25,
+    "actionsSchemaSha256": "09725eefd3b915ec2570657e512603266a76d4ea5c6e877ef68d3da415350aa5",
+    "actions": 29
+  },
+  "chain": {
+    "invocations": 24,
+    "exitZero": 24,
+    "nonzero": 0,
+    "sequence": "blank; six split foundation recipes; playable demos; original validate/inspect/render; identity variations validate/inspect/render; bounded chord-inversion validate/inspect/render; swung-grid validate/inspect/render; fresh-process original repeat render"
+  },
+  "projects": {
+    "sha256": {
+      "original": "42dc52e15aae381c3680f841c6c1a67981bc28773f94d0a4c047efeaf1a3f1f3",
+      "variation": "a2b89f23694b9ed3cd21bd87ba666b488a10165e96a43156c1332db4d4421056",
+      "chord": "ffe02bdaee792400fc195e857d691e5df6c7a3a673e78d45f500097b3117e9f6",
+      "swung": "037a57e98eda2eaa6263e1545ee27fb76a8dc98855b001f7c047d99d67cffac0"
+    },
+    "revision": {
+      "original": "ececd52df4e0cc47ac33e606d28e4e095bf06039401dfe95a1117f55fc20bd2f",
+      "variation": "18103a83301e9d349f1de9889e2c99c988d0200cdaf8202c0cf4f6b9602ede2f",
+      "chord": "3a0619f5bbe77252615bcb643463897fab43451773efc91ef98312c90fbdceac",
+      "swung": "9105655aa9f7e86291c2982571037be3ab12b3e8d166341d44a47fea4f283a42"
+    },
+    "noteCounts": {
+      "original": 86,
+      "variation": 86,
+      "chord": 86,
+      "swung": 86
+    },
+    "perVoiceOriginalCounts": {
+      "Anchor Wire Sub": 3,
+      "Copperline Electric Bass": 7,
+      "Prism Reed Pluck": 8,
+      "Vector Reed Articulator": 8,
+      "Aerial Field Atmosphere": 6,
+      "Copper Chorus Poly Keys": 12,
+      "Meridian Bright Lead": 6,
+      "Smoked Glass Lead": 5,
+      "Shuttered Choir Gate": 8,
+      "A7 Horizon Transition": 6,
+      "Bloom Grid Percussion": 8,
+      "Velvet Response Performance": 9
+    }
+  },
+  "soundRows": [
+    {
+      "order": 1,
+      "id": "sub",
+      "preset": "Anchor Wire Sub",
+      "musicalRole": "sub bass roots and fifths",
+      "pair": "low-end register/response",
+      "demoBar": 1,
+      "noteCount": 3,
+      "writtenKeyRange": [
+        26,
+        33
+      ],
+      "writtenVelocityRange": [
+        58,
+        66
+      ],
+      "practicalRange": "24..40 practical; demo uses 26..38",
+      "demoBarHeadroomMargin": 0.9657417573034763,
+      "demoBarMetrics": {
+        "frameRange": [
+          0,
+          115200
+        ],
+        "left": {
+          "peak": 0.034258242696523666,
+          "rms": 0.016122122318602834
+        },
+        "right": {
+          "peak": 0.034258242696523666,
+          "rms": 0.016122122318602834
+        },
+        "mid": {
+          "peak": 0.034258242696523666,
+          "rms": 0.016122122318602834
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc1.level",
+          "wireDepth": 0.57,
+          "signedDepth": 0.1399999999999999
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "low-pass mono voice; leave space above 45"
+    },
+    {
+      "order": 2,
+      "id": "electric-bass",
+      "preset": "Copperline Electric Bass",
+      "musicalRole": "electric-style picked bass movement",
+      "pair": "low-end register/response",
+      "demoBar": 2,
+      "noteCount": 7,
+      "writtenKeyRange": [
+        34,
+        46
+      ],
+      "writtenVelocityRange": [
+        60,
+        76
+      ],
+      "practicalRange": "28..48 practical; demo uses 31..46",
+      "demoBarHeadroomMargin": 0.9570028558373451,
+      "demoBarMetrics": {
+        "frameRange": [
+          115200,
+          230400
+        ],
+        "left": {
+          "peak": 0.04299714416265488,
+          "rms": 0.018409815942510867
+        },
+        "right": {
+          "peak": 0.04299714416265488,
+          "rms": 0.018409815942510867
+        },
+        "mid": {
+          "peak": 0.04299714416265488,
+          "rms": 0.018409815942510867
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc1.level",
+          "wireDepth": 0.57,
+          "signedDepth": 0.1399999999999999
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "more midrange than sub; avoid doubling sub root loudly"
+    },
+    {
+      "order": 3,
+      "id": "pluck",
+      "preset": "Prism Reed Pluck",
+      "musicalRole": "short harmonic pluck arpeggios",
+      "pair": "harmonic attack/response",
+      "demoBar": 3,
+      "noteCount": 8,
+      "writtenKeyRange": [
+        58,
+        77
+      ],
+      "writtenVelocityRange": [
+        60,
+        76
+      ],
+      "practicalRange": "55..79 practical; demo uses 58..77",
+      "demoBarHeadroomMargin": 0.9638567827641964,
+      "demoBarMetrics": {
+        "frameRange": [
+          230400,
+          345600
+        ],
+        "left": {
+          "peak": 0.036143217235803604,
+          "rms": 0.006410381789090172
+        },
+        "right": {
+          "peak": 0.036143217235803604,
+          "rms": 0.006410381789090172
+        },
+        "mid": {
+          "peak": 0.036143217235803604,
+          "rms": 0.006410381789090172
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.74,
+          "signedDepth": 0.48
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "wireDepth": 0.73,
+          "signedDepth": 0.45999999999999996
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 4,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.575,
+          "signedDepth": 0.1499999999999999
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "short decay leaves arrangement headroom"
+    },
+    {
+      "order": 4,
+      "id": "articulated-synth",
+      "preset": "Vector Reed Articulator",
+      "musicalRole": "articulated synth stabs and syncopated answers",
+      "pair": "synth body/response",
+      "demoBar": 4,
+      "noteCount": 8,
+      "writtenKeyRange": [
+        50,
+        72
+      ],
+      "writtenVelocityRange": [
+        58,
+        80
+      ],
+      "practicalRange": "48..72 practical; demo uses 50..72",
+      "demoBarHeadroomMargin": 0.9717363528907299,
+      "demoBarMetrics": {
+        "frameRange": [
+          345600,
+          460800
+        ],
+        "left": {
+          "peak": 0.028263647109270096,
+          "rms": 0.006933890169835164
+        },
+        "right": {
+          "peak": 0.028263647109270096,
+          "rms": 0.006933890169835164
+        },
+        "mid": {
+          "peak": 0.028263647109270096,
+          "rms": 0.006933890169835164
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.66,
+          "signedDepth": 0.32000000000000006
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        },
+        {
+          "slot": 3,
+          "source": "lfo1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.54,
+          "signedDepth": 0.08000000000000007
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "midrange presence; use shorter gates when layered"
+    },
+    {
+      "order": 5,
+      "id": "atmospheric-pad",
+      "preset": "Aerial Field Atmosphere",
+      "musicalRole": "slow atmospheric harmony bed",
+      "pair": "synth body/response",
+      "demoBar": 5,
+      "noteCount": 6,
+      "writtenKeyRange": [
+        46,
+        62
+      ],
+      "writtenVelocityRange": [
+        42,
+        50
+      ],
+      "practicalRange": "45..72 practical; demo uses 46..70",
+      "demoBarHeadroomMargin": 0.970390385016799,
+      "demoBarMetrics": {
+        "frameRange": [
+          460800,
+          576000
+        ],
+        "left": {
+          "peak": 0.029026111587882042,
+          "rms": 0.006634597666290291
+        },
+        "right": {
+          "peak": 0.029609614983201027,
+          "rms": 0.006782306437682474
+        },
+        "mid": {
+          "peak": 0.027626147493720055,
+          "rms": 0.006149507065422083
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "wireDepth": 0.59,
+          "signedDepth": 0.17999999999999994
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.61,
+          "signedDepth": 0.21999999999999997
+        },
+        {
+          "slot": 4,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "wide unison bed; keep bass range clear"
+    },
+    {
+      "order": 6,
+      "id": "poly-keys",
+      "preset": "Copper Chorus Poly Keys",
+      "musicalRole": "polyphonic chord comping",
+      "pair": "harmonic attack/response",
+      "demoBar": 6,
+      "noteCount": 12,
+      "writtenKeyRange": [
+        53,
+        69
+      ],
+      "writtenVelocityRange": [
+        54,
+        72
+      ],
+      "practicalRange": "53..81 practical; demo uses 53..79",
+      "demoBarHeadroomMargin": 0.9250632151961327,
+      "demoBarMetrics": {
+        "frameRange": [
+          576000,
+          691200
+        ],
+        "left": {
+          "peak": 0.07493678480386734,
+          "rms": 0.011347335530878345
+        },
+        "right": {
+          "peak": 0.07424968481063843,
+          "rms": 0.011460771807935121
+        },
+        "mid": {
+          "peak": 0.07459323480725288,
+          "rms": 0.011087345541144466
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.7,
+          "signedDepth": 0.3999999999999999
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "wireDepth": 0.65,
+          "signedDepth": 0.30000000000000004
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.56,
+          "signedDepth": 0.1200000000000001
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "moderate attack; reserve upper register for leads"
+    },
+    {
+      "order": 7,
+      "id": "lead-bright",
+      "preset": "Meridian Bright Lead",
+      "musicalRole": "bright agile lead lines",
+      "pair": "lead contrast/response",
+      "demoBar": 7,
+      "noteCount": 6,
+      "writtenKeyRange": [
+        69,
+        86
+      ],
+      "writtenVelocityRange": [
+        62,
+        82
+      ],
+      "practicalRange": "67..91 practical; demo uses 69..86",
+      "demoBarHeadroomMargin": 0.9767467342317104,
+      "demoBarMetrics": {
+        "frameRange": [
+          691200,
+          806400
+        ],
+        "left": {
+          "peak": 0.023183852434158325,
+          "rms": 0.00822281028962101
+        },
+        "right": {
+          "peak": 0.023253265768289566,
+          "rms": 0.008217081398002174
+        },
+        "mid": {
+          "peak": 0.023218559101223946,
+          "rms": 0.008207996269305028
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.66,
+          "signedDepth": 0.32000000000000006
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        },
+        {
+          "slot": 3,
+          "source": "lfo1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.54,
+          "signedDepth": 0.08000000000000007
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "bright top end; avoid sustained unison with keys"
+    },
+    {
+      "order": 8,
+      "id": "lead-dark",
+      "preset": "Smoked Glass Lead",
+      "musicalRole": "dark legato lead answers",
+      "pair": "lead contrast/response",
+      "demoBar": 8,
+      "noteCount": 5,
+      "writtenKeyRange": [
+        57,
+        69
+      ],
+      "writtenVelocityRange": [
+        58,
+        72
+      ],
+      "practicalRange": "55..79 practical; demo uses 57..77",
+      "demoBarHeadroomMargin": 0.9802955687046051,
+      "demoBarMetrics": {
+        "frameRange": [
+          806400,
+          921600
+        ],
+        "left": {
+          "peak": 0.019704431295394897,
+          "rms": 0.008671878587891129
+        },
+        "right": {
+          "peak": 0.019704431295394897,
+          "rms": 0.008671878587891129
+        },
+        "mid": {
+          "peak": 0.019704431295394897,
+          "rms": 0.008671878587891129
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.6,
+          "signedDepth": 0.19999999999999996
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        },
+        {
+          "slot": 3,
+          "source": "lfo1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.54,
+          "signedDepth": 0.08000000000000007
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "dark legato body; overlaps should stay controlled"
+    },
+    {
+      "order": 9,
+      "id": "gated-texture",
+      "preset": "Shuttered Choir Gate",
+      "musicalRole": "rhythmic gated texture pulses",
+      "pair": "texture motion/response",
+      "demoBar": 9,
+      "noteCount": 8,
+      "writtenKeyRange": [
+        50,
+        66
+      ],
+      "writtenVelocityRange": [
+        48,
+        66
+      ],
+      "practicalRange": "48..76 practical; demo uses 50..74",
+      "demoBarHeadroomMargin": 0.981255991384387,
+      "demoBarMetrics": {
+        "frameRange": [
+          921600,
+          1036800
+        ],
+        "left": {
+          "peak": 0.018744008615612984,
+          "rms": 0.00328286366700519
+        },
+        "right": {
+          "peak": 0.016922779381275177,
+          "rms": 0.0031974229203214446
+        },
+        "mid": {
+          "peak": 0.017229357734322548,
+          "rms": 0.0030636741288491962
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "wireDepth": 0.59,
+          "signedDepth": 0.17999999999999994
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.61,
+          "signedDepth": 0.21999999999999997
+        },
+        {
+          "slot": 4,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "wide pulsed bed; use sparingly under leads"
+    },
+    {
+      "order": 10,
+      "id": "transition",
+      "preset": "A7 Horizon Transition",
+      "musicalRole": "rising transition color and turnaround lift",
+      "pair": "texture motion/response",
+      "demoBar": 10,
+      "noteCount": 6,
+      "writtenKeyRange": [
+        45,
+        81
+      ],
+      "writtenVelocityRange": [
+        42,
+        66
+      ],
+      "practicalRange": "36..84 practical as effect-like pitched rows; demo uses 45..81",
+      "demoBarHeadroomMargin": 0.9817500840872526,
+      "demoBarMetrics": {
+        "frameRange": [
+          1036800,
+          1152000
+        ],
+        "left": {
+          "peak": 0.01634255424141884,
+          "rms": 0.004062495115228855
+        },
+        "right": {
+          "peak": 0.018249915912747383,
+          "rms": 0.004173421870762514
+        },
+        "mid": {
+          "peak": 0.016988856717944145,
+          "rms": 0.0037920164918192377
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "wireDepth": 0.59,
+          "signedDepth": 0.17999999999999994
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.61,
+          "signedDepth": 0.21999999999999997
+        },
+        {
+          "slot": 4,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "long release; automate or end before downbeat"
+    },
+    {
+      "order": 11,
+      "id": "percussion",
+      "preset": "Bloom Grid Percussion",
+      "musicalRole": "noise-grid percussion and modulation accents",
+      "pair": "performance response",
+      "demoBar": 11,
+      "noteCount": 8,
+      "writtenKeyRange": [
+        36,
+        53
+      ],
+      "writtenVelocityRange": [
+        40,
+        72
+      ],
+      "practicalRange": "35..72 timbral rows; pitch is color rather than harmony",
+      "demoBarHeadroomMargin": 0.9557705782353878,
+      "demoBarMetrics": {
+        "frameRange": [
+          1152000,
+          1267200
+        ],
+        "left": {
+          "peak": 0.042624082416296005,
+          "rms": 0.0072658908027115315
+        },
+        "right": {
+          "peak": 0.0442294217646122,
+          "rms": 0.007482431317020825
+        },
+        "mid": {
+          "peak": 0.0434267520904541,
+          "rms": 0.007006550611622158
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.68,
+          "signedDepth": 0.3600000000000001
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.6,
+          "signedDepth": 0.19999999999999996
+        },
+        {
+          "slot": 3,
+          "source": "env1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.58,
+          "signedDepth": 0.15999999999999992
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "band-pass noise can accumulate; keep overlapping rows sparse"
+    },
+    {
+      "order": 12,
+      "id": "velocity-performance",
+      "preset": "Velvet Response Performance",
+      "musicalRole": "velocity-responsive performance keys/leads",
+      "pair": "performance response",
+      "demoBar": 12,
+      "noteCount": 9,
+      "writtenKeyRange": [
+        62,
+        72
+      ],
+      "writtenVelocityRange": [
+        32,
+        96
+      ],
+      "practicalRange": "48..84 practical; demo uses 50..81",
+      "demoBarHeadroomMargin": 0.9412839040160179,
+      "demoBarMetrics": {
+        "frameRange": [
+          1267200,
+          1382400
+        ],
+        "left": {
+          "peak": 0.05857117846608162,
+          "rms": 0.010006384228550137
+        },
+        "right": {
+          "peak": 0.058716095983982086,
+          "rms": 0.010001811113091369
+        },
+        "mid": {
+          "peak": 0.05864363722503185,
+          "rms": 0.009979348207548283
+        }
+      },
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.8,
+          "signedDepth": 0.6000000000000001
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "wireDepth": 0.76,
+          "signedDepth": 0.52
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.56,
+          "signedDepth": 0.1200000000000001
+        }
+      ],
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped",
+      "headroomNote": "velocity opens filter/osc2 strongly; reserve top velocities for accents"
+    }
+  ],
+  "registerResponsePairs": [
+    {
+      "pair": "low-end register/response",
+      "first": "Anchor Wire Sub",
+      "second": "Copperline Electric Bass"
+    },
+    {
+      "pair": "harmonic attack/response",
+      "first": "Prism Reed Pluck",
+      "second": "Copper Chorus Poly Keys"
+    },
+    {
+      "pair": "synth body/response",
+      "first": "Vector Reed Articulator",
+      "second": "Aerial Field Atmosphere"
+    },
+    {
+      "pair": "lead contrast/response",
+      "first": "Meridian Bright Lead",
+      "second": "Smoked Glass Lead"
+    },
+    {
+      "pair": "texture motion/response",
+      "first": "Shuttered Choir Gate",
+      "second": "A7 Horizon Transition"
+    },
+    {
+      "pair": "performance response",
+      "first": "Bloom Grid Percussion",
+      "second": "Velvet Response Performance"
+    }
+  ],
+  "macroBoundary": "No named macro objects exist in the exposed CLI patch format. Expressive mappings reported here are only true matrix routes/sources; anything requiring a single named performance macro is a mapping gap.",
+  "identityVariation": {
+    "rows": [
+      {
+        "preset": "Anchor Wire Sub",
+        "changed": {
+          "filter1.cutoff": [
+            0.22,
+            0.25
+          ],
+          "matrix.1.depth": [
+            0.62,
+            0.64
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Copperline Electric Bass",
+        "changed": {
+          "filter1.cutoff": [
+            0.42,
+            0.45
+          ],
+          "matrix.1.depth": [
+            0.62,
+            0.64
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Prism Reed Pluck",
+        "changed": {
+          "filter1.cutoff": [
+            0.72,
+            0.75
+          ],
+          "matrix.1.depth": [
+            0.74,
+            0.76
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Vector Reed Articulator",
+        "changed": {
+          "filter1.cutoff": [
+            0.58,
+            0.61
+          ],
+          "matrix.1.depth": [
+            0.66,
+            0.68
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Aerial Field Atmosphere",
+        "changed": {
+          "filter1.cutoff": [
+            0.38,
+            0.41
+          ],
+          "matrix.1.depth": [
+            0.62,
+            0.64
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Copper Chorus Poly Keys",
+        "changed": {
+          "filter1.cutoff": [
+            0.62,
+            0.65
+          ],
+          "matrix.1.depth": [
+            0.7,
+            0.72
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Meridian Bright Lead",
+        "changed": {
+          "filter1.cutoff": [
+            0.72,
+            0.75
+          ],
+          "matrix.1.depth": [
+            0.66,
+            0.68
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Smoked Glass Lead",
+        "changed": {
+          "filter1.cutoff": [
+            0.48,
+            0.51
+          ],
+          "matrix.1.depth": [
+            0.6,
+            0.62
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Shuttered Choir Gate",
+        "changed": {
+          "filter1.cutoff": [
+            0.52,
+            0.55
+          ],
+          "matrix.1.depth": [
+            0.62,
+            0.64
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "A7 Horizon Transition",
+        "changed": {
+          "filter1.cutoff": [
+            0.55,
+            0.58
+          ],
+          "matrix.1.depth": [
+            0.62,
+            0.64
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Bloom Grid Percussion",
+        "changed": {
+          "filter1.cutoff": [
+            0.63,
+            0.66
+          ],
+          "matrix.1.depth": [
+            0.68,
+            0.7
+          ]
+        },
+        "notesUnchanged": true
+      },
+      {
+        "preset": "Velvet Response Performance",
+        "changed": {
+          "filter1.cutoff": [
+            0.6,
+            0.63
+          ],
+          "matrix.1.depth": [
+            0.8,
+            0.82
+          ]
+        },
+        "notesUnchanged": true
+      }
+    ],
+    "allNotesUnchanged": true,
+    "renderDistinctFromOriginal": true
+  },
+  "db0bFeatureChecks": {
+    "boundedChordInversion": {
+      "sound": "Copper Chorus Poly Keys",
+      "attackTick": 19200,
+      "originalKeys": [
+        53,
+        60,
+        64
+      ],
+      "invertedKeys": [
+        65,
+        60,
+        64
+      ],
+      "expected": "chord_inversion:+1 raises the lowest voice by 12 semitones",
+      "passed": true,
+      "renderDistinctFromOriginal": true
+    },
+    "swungGridQuantize": {
+      "sound": "Prism Reed Pluck",
+      "gridTicks": 240,
+      "strength": 100,
+      "swingPercent": 18,
+      "changedRows": [
+        {
+          "original": {
+            "duration": 180,
+            "key": 65,
+            "start": 8040,
+            "velocity": 60
+          },
+          "swung": {
+            "duration": 180,
+            "key": 65,
+            "start": 7963,
+            "velocity": 60
+          },
+          "startDelta": -77
+        },
+        {
+          "original": {
+            "duration": 180,
+            "key": 70,
+            "start": 8400,
+            "velocity": 64
+          },
+          "swung": {
+            "duration": 180,
+            "key": 70,
+            "start": 8443,
+            "velocity": 64
+          },
+          "startDelta": 43
+        },
+        {
+          "original": {
+            "duration": 160,
+            "key": 72,
+            "start": 9480,
+            "velocity": 72
+          },
+          "swung": {
+            "duration": 160,
+            "key": 72,
+            "start": 9403,
+            "velocity": 72
+          },
+          "startDelta": -77
+        },
+        {
+          "original": {
+            "duration": 160,
+            "key": 77,
+            "start": 9840,
+            "velocity": 76
+          },
+          "swung": {
+            "duration": 160,
+            "key": 77,
+            "start": 9883,
+            "velocity": 76
+          },
+          "startDelta": 43
+        },
+        {
+          "original": {
+            "duration": 180,
+            "key": 65,
+            "start": 10920,
+            "velocity": 70
+          },
+          "swung": {
+            "duration": 180,
+            "key": 65,
+            "start": 10843,
+            "velocity": 70
+          },
+          "startDelta": -77
+        }
+      ],
+      "renderDistinctFromOriginal": true
+    }
+  },
+  "renderEvidence": {
+    "original": {
+      "sha256": "fd61b79331c643ef94b4227499a9cfad00c0d7be9486ce6365de39dc332152c5",
+      "bytes": 11980868,
+      "frames": 1497600,
+      "seconds": 31.2,
+      "metrics": {
+        "frameRange": [
+          0,
+          1497600
+        ],
+        "left": {
+          "peak": 0.07493678480386734,
+          "rms": 0.009546007862568946
+        },
+        "right": {
+          "peak": 0.07424968481063843,
+          "rms": 0.009577932639860447
+        },
+        "mid": {
+          "peak": 0.07459323480725288,
+          "rms": 0.009464941256248938
+        }
+      },
+      "demoBarMetrics": [
+        {
+          "frameRange": [
+            0,
+            115200
+          ],
+          "left": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "right": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "mid": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          }
+        },
+        {
+          "frameRange": [
+            115200,
+            230400
+          ],
+          "left": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "right": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "mid": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          }
+        },
+        {
+          "frameRange": [
+            230400,
+            345600
+          ],
+          "left": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          },
+          "right": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          },
+          "mid": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          }
+        },
+        {
+          "frameRange": [
+            345600,
+            460800
+          ],
+          "left": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          },
+          "right": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          },
+          "mid": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          }
+        },
+        {
+          "frameRange": [
+            460800,
+            576000
+          ],
+          "left": {
+            "peak": 0.029026111587882042,
+            "rms": 0.006634597666290291
+          },
+          "right": {
+            "peak": 0.029609614983201027,
+            "rms": 0.006782306437682474
+          },
+          "mid": {
+            "peak": 0.027626147493720055,
+            "rms": 0.006149507065422083
+          }
+        },
+        {
+          "frameRange": [
+            576000,
+            691200
+          ],
+          "left": {
+            "peak": 0.07493678480386734,
+            "rms": 0.011347335530878345
+          },
+          "right": {
+            "peak": 0.07424968481063843,
+            "rms": 0.011460771807935121
+          },
+          "mid": {
+            "peak": 0.07459323480725288,
+            "rms": 0.011087345541144466
+          }
+        },
+        {
+          "frameRange": [
+            691200,
+            806400
+          ],
+          "left": {
+            "peak": 0.023183852434158325,
+            "rms": 0.00822281028962101
+          },
+          "right": {
+            "peak": 0.023253265768289566,
+            "rms": 0.008217081398002174
+          },
+          "mid": {
+            "peak": 0.023218559101223946,
+            "rms": 0.008207996269305028
+          }
+        },
+        {
+          "frameRange": [
+            806400,
+            921600
+          ],
+          "left": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "right": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "mid": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          }
+        },
+        {
+          "frameRange": [
+            921600,
+            1036800
+          ],
+          "left": {
+            "peak": 0.018744008615612984,
+            "rms": 0.00328286366700519
+          },
+          "right": {
+            "peak": 0.016922779381275177,
+            "rms": 0.0031974229203214446
+          },
+          "mid": {
+            "peak": 0.017229357734322548,
+            "rms": 0.0030636741288491962
+          }
+        },
+        {
+          "frameRange": [
+            1036800,
+            1152000
+          ],
+          "left": {
+            "peak": 0.01634255424141884,
+            "rms": 0.004062495115228855
+          },
+          "right": {
+            "peak": 0.018249915912747383,
+            "rms": 0.004173421870762514
+          },
+          "mid": {
+            "peak": 0.016988856717944145,
+            "rms": 0.0037920164918192377
+          }
+        },
+        {
+          "frameRange": [
+            1152000,
+            1267200
+          ],
+          "left": {
+            "peak": 0.042624082416296005,
+            "rms": 0.0072658908027115315
+          },
+          "right": {
+            "peak": 0.0442294217646122,
+            "rms": 0.007482431317020825
+          },
+          "mid": {
+            "peak": 0.0434267520904541,
+            "rms": 0.007006550611622158
+          }
+        },
+        {
+          "frameRange": [
+            1267200,
+            1382400
+          ],
+          "left": {
+            "peak": 0.05857117846608162,
+            "rms": 0.010006384228550137
+          },
+          "right": {
+            "peak": 0.058716095983982086,
+            "rms": 0.010001811113091369
+          },
+          "mid": {
+            "peak": 0.05864363722503185,
+            "rms": 0.009979348207548283
+          }
+        }
+      ]
+    },
+    "variation": {
+      "sha256": "981b2dd4028821d4546c764402b746cdcd25704440127e937e29396e6f45a46f",
+      "bytes": 11980868,
+      "frames": 1497600,
+      "seconds": 31.2,
+      "metrics": {
+        "frameRange": [
+          0,
+          1497600
+        ],
+        "left": {
+          "peak": 0.07364179193973541,
+          "rms": 0.009570150464535273
+        },
+        "right": {
+          "peak": 0.07291030883789062,
+          "rms": 0.009602674193278038
+        },
+        "mid": {
+          "peak": 0.07322978973388672,
+          "rms": 0.009487195461095733
+        }
+      },
+      "demoBarMetrics": [
+        {
+          "frameRange": [
+            0,
+            115200
+          ],
+          "left": {
+            "peak": 0.03387833014130592,
+            "rms": 0.016124055197173706
+          },
+          "right": {
+            "peak": 0.03387833014130592,
+            "rms": 0.016124055197173706
+          },
+          "mid": {
+            "peak": 0.03387833014130592,
+            "rms": 0.016124055197173706
+          }
+        },
+        {
+          "frameRange": [
+            115200,
+            230400
+          ],
+          "left": {
+            "peak": 0.04305744916200638,
+            "rms": 0.018404887318171113
+          },
+          "right": {
+            "peak": 0.04305744916200638,
+            "rms": 0.018404887318171113
+          },
+          "mid": {
+            "peak": 0.04305744916200638,
+            "rms": 0.018404887318171113
+          }
+        },
+        {
+          "frameRange": [
+            230400,
+            345600
+          ],
+          "left": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006409505020244356
+          },
+          "right": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006409505020244356
+          },
+          "mid": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006409505020244356
+          }
+        },
+        {
+          "frameRange": [
+            345600,
+            460800
+          ],
+          "left": {
+            "peak": 0.030980469658970833,
+            "rms": 0.006945887577926396
+          },
+          "right": {
+            "peak": 0.030980469658970833,
+            "rms": 0.006945887577926396
+          },
+          "mid": {
+            "peak": 0.030980469658970833,
+            "rms": 0.006945887577926396
+          }
+        },
+        {
+          "frameRange": [
+            460800,
+            576000
+          ],
+          "left": {
+            "peak": 0.029882172122597694,
+            "rms": 0.00673942015420919
+          },
+          "right": {
+            "peak": 0.02995394915342331,
+            "rms": 0.006879708945623636
+          },
+          "mid": {
+            "peak": 0.028374729678034782,
+            "rms": 0.006247954136027726
+          }
+        },
+        {
+          "frameRange": [
+            576000,
+            691200
+          ],
+          "left": {
+            "peak": 0.07364179193973541,
+            "rms": 0.011486127050361325
+          },
+          "right": {
+            "peak": 0.07291030883789062,
+            "rms": 0.01159995289725145
+          },
+          "mid": {
+            "peak": 0.07322978973388672,
+            "rms": 0.01121802212439551
+          }
+        },
+        {
+          "frameRange": [
+            691200,
+            806400
+          ],
+          "left": {
+            "peak": 0.02225595898926258,
+            "rms": 0.008214528657890534
+          },
+          "right": {
+            "peak": 0.022301990538835526,
+            "rms": 0.00820909391658297
+          },
+          "mid": {
+            "peak": 0.022278974764049053,
+            "rms": 0.008198445731209548
+          }
+        },
+        {
+          "frameRange": [
+            806400,
+            921600
+          ],
+          "left": {
+            "peak": 0.019308164715766907,
+            "rms": 0.008682814577297525
+          },
+          "right": {
+            "peak": 0.019308164715766907,
+            "rms": 0.008682814577297525
+          },
+          "mid": {
+            "peak": 0.019308164715766907,
+            "rms": 0.008682814577297525
+          }
+        },
+        {
+          "frameRange": [
+            921600,
+            1036800
+          ],
+          "left": {
+            "peak": 0.019177932292222977,
+            "rms": 0.0033197833282956526
+          },
+          "right": {
+            "peak": 0.017573747783899307,
+            "rms": 0.003242792071411128
+          },
+          "mid": {
+            "peak": 0.01746696326881647,
+            "rms": 0.003102471083665627
+          }
+        },
+        {
+          "frameRange": [
+            1036800,
+            1152000
+          ],
+          "left": {
+            "peak": 0.01685999520123005,
+            "rms": 0.004083497272960034
+          },
+          "right": {
+            "peak": 0.01938447915017605,
+            "rms": 0.004191592255102594
+          },
+          "mid": {
+            "peak": 0.017758735455572605,
+            "rms": 0.003811547792418934
+          }
+        },
+        {
+          "frameRange": [
+            1152000,
+            1267200
+          ],
+          "left": {
+            "peak": 0.039022013545036316,
+            "rms": 0.007296374997494445
+          },
+          "right": {
+            "peak": 0.04052986949682236,
+            "rms": 0.007521524693841896
+          },
+          "mid": {
+            "peak": 0.03977594152092934,
+            "rms": 0.0070362524787479265
+          }
+        },
+        {
+          "frameRange": [
+            1267200,
+            1382400
+          ],
+          "left": {
+            "peak": 0.05865893140435219,
+            "rms": 0.010030356340642069
+          },
+          "right": {
+            "peak": 0.058704350143671036,
+            "rms": 0.010026958069884073
+          },
+          "mid": {
+            "peak": 0.05868164077401161,
+            "rms": 0.010003058569491356
+          }
+        }
+      ]
+    },
+    "chord": {
+      "sha256": "20497186f881e2f9c446ea66a920d4da2f12cb79f649451d3bb2332b55fb372d",
+      "bytes": 11980868,
+      "frames": 1497600,
+      "seconds": 31.2,
+      "metrics": {
+        "frameRange": [
+          0,
+          1497600
+        ],
+        "left": {
+          "peak": 0.07493678480386734,
+          "rms": 0.009538716493819686
+        },
+        "right": {
+          "peak": 0.07424968481063843,
+          "rms": 0.009568804837506153
+        },
+        "mid": {
+          "peak": 0.07459323480725288,
+          "rms": 0.009456645932108758
+        }
+      },
+      "demoBarMetrics": [
+        {
+          "frameRange": [
+            0,
+            115200
+          ],
+          "left": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "right": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "mid": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          }
+        },
+        {
+          "frameRange": [
+            115200,
+            230400
+          ],
+          "left": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "right": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "mid": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          }
+        },
+        {
+          "frameRange": [
+            230400,
+            345600
+          ],
+          "left": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          },
+          "right": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          },
+          "mid": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          }
+        },
+        {
+          "frameRange": [
+            345600,
+            460800
+          ],
+          "left": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          },
+          "right": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          },
+          "mid": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          }
+        },
+        {
+          "frameRange": [
+            460800,
+            576000
+          ],
+          "left": {
+            "peak": 0.029026111587882042,
+            "rms": 0.006634597666290291
+          },
+          "right": {
+            "peak": 0.029609614983201027,
+            "rms": 0.006782306437682474
+          },
+          "mid": {
+            "peak": 0.027626147493720055,
+            "rms": 0.006149507065422083
+          }
+        },
+        {
+          "frameRange": [
+            576000,
+            691200
+          ],
+          "left": {
+            "peak": 0.07493678480386734,
+            "rms": 0.011267343286438086
+          },
+          "right": {
+            "peak": 0.07424968481063843,
+            "rms": 0.011361219616443867
+          },
+          "mid": {
+            "peak": 0.07459323480725288,
+            "rms": 0.010994941657965787
+          }
+        },
+        {
+          "frameRange": [
+            691200,
+            806400
+          ],
+          "left": {
+            "peak": 0.023183852434158325,
+            "rms": 0.00822281028962101
+          },
+          "right": {
+            "peak": 0.023253265768289566,
+            "rms": 0.008217081398002174
+          },
+          "mid": {
+            "peak": 0.023218559101223946,
+            "rms": 0.008207996269305028
+          }
+        },
+        {
+          "frameRange": [
+            806400,
+            921600
+          ],
+          "left": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "right": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "mid": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          }
+        },
+        {
+          "frameRange": [
+            921600,
+            1036800
+          ],
+          "left": {
+            "peak": 0.018744008615612984,
+            "rms": 0.00328286366700519
+          },
+          "right": {
+            "peak": 0.016922779381275177,
+            "rms": 0.0031974229203214446
+          },
+          "mid": {
+            "peak": 0.017229357734322548,
+            "rms": 0.0030636741288491962
+          }
+        },
+        {
+          "frameRange": [
+            1036800,
+            1152000
+          ],
+          "left": {
+            "peak": 0.01634255424141884,
+            "rms": 0.004062495115228855
+          },
+          "right": {
+            "peak": 0.018249915912747383,
+            "rms": 0.004173421870762514
+          },
+          "mid": {
+            "peak": 0.016988856717944145,
+            "rms": 0.0037920164918192377
+          }
+        },
+        {
+          "frameRange": [
+            1152000,
+            1267200
+          ],
+          "left": {
+            "peak": 0.042624082416296005,
+            "rms": 0.0072658908027115315
+          },
+          "right": {
+            "peak": 0.0442294217646122,
+            "rms": 0.007482431317020825
+          },
+          "mid": {
+            "peak": 0.0434267520904541,
+            "rms": 0.007006550611622158
+          }
+        },
+        {
+          "frameRange": [
+            1267200,
+            1382400
+          ],
+          "left": {
+            "peak": 0.05857117846608162,
+            "rms": 0.010006384228550137
+          },
+          "right": {
+            "peak": 0.058716095983982086,
+            "rms": 0.010001811113091369
+          },
+          "mid": {
+            "peak": 0.05864363722503185,
+            "rms": 0.009979348207548283
+          }
+        }
+      ]
+    },
+    "swung": {
+      "sha256": "7036193a29a7193ccb74f3f33f7a749337eecc24c197c3ffa4762b3aef1d17d3",
+      "bytes": 11980868,
+      "frames": 1497600,
+      "seconds": 31.2,
+      "metrics": {
+        "frameRange": [
+          0,
+          1497600
+        ],
+        "left": {
+          "peak": 0.07493678480386734,
+          "rms": 0.009541031832271635
+        },
+        "right": {
+          "peak": 0.07424968481063843,
+          "rms": 0.009572973204072835
+        },
+        "mid": {
+          "peak": 0.07459323480725288,
+          "rms": 0.00945992258406147
+        }
+      },
+      "demoBarMetrics": [
+        {
+          "frameRange": [
+            0,
+            115200
+          ],
+          "left": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "right": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "mid": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          }
+        },
+        {
+          "frameRange": [
+            115200,
+            230400
+          ],
+          "left": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "right": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "mid": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          }
+        },
+        {
+          "frameRange": [
+            230400,
+            345600
+          ],
+          "left": {
+            "peak": 0.031613871455192566,
+            "rms": 0.00631330617017883
+          },
+          "right": {
+            "peak": 0.031613871455192566,
+            "rms": 0.00631330617017883
+          },
+          "mid": {
+            "peak": 0.031613871455192566,
+            "rms": 0.00631330617017883
+          }
+        },
+        {
+          "frameRange": [
+            345600,
+            460800
+          ],
+          "left": {
+            "peak": 0.028263647109270096,
+            "rms": 0.00693392261489262
+          },
+          "right": {
+            "peak": 0.028263647109270096,
+            "rms": 0.00693392261489262
+          },
+          "mid": {
+            "peak": 0.028263647109270096,
+            "rms": 0.00693392261489262
+          }
+        },
+        {
+          "frameRange": [
+            460800,
+            576000
+          ],
+          "left": {
+            "peak": 0.029026111587882042,
+            "rms": 0.006634597666290291
+          },
+          "right": {
+            "peak": 0.029609614983201027,
+            "rms": 0.006782306437682474
+          },
+          "mid": {
+            "peak": 0.027626147493720055,
+            "rms": 0.006149507065422083
+          }
+        },
+        {
+          "frameRange": [
+            576000,
+            691200
+          ],
+          "left": {
+            "peak": 0.07493678480386734,
+            "rms": 0.011347335530878345
+          },
+          "right": {
+            "peak": 0.07424968481063843,
+            "rms": 0.011460771807935121
+          },
+          "mid": {
+            "peak": 0.07459323480725288,
+            "rms": 0.011087345541144466
+          }
+        },
+        {
+          "frameRange": [
+            691200,
+            806400
+          ],
+          "left": {
+            "peak": 0.023183852434158325,
+            "rms": 0.00822281028962101
+          },
+          "right": {
+            "peak": 0.023253265768289566,
+            "rms": 0.008217081398002174
+          },
+          "mid": {
+            "peak": 0.023218559101223946,
+            "rms": 0.008207996269305028
+          }
+        },
+        {
+          "frameRange": [
+            806400,
+            921600
+          ],
+          "left": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "right": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "mid": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          }
+        },
+        {
+          "frameRange": [
+            921600,
+            1036800
+          ],
+          "left": {
+            "peak": 0.018744008615612984,
+            "rms": 0.00328286366700519
+          },
+          "right": {
+            "peak": 0.016922779381275177,
+            "rms": 0.0031974229203214446
+          },
+          "mid": {
+            "peak": 0.017229357734322548,
+            "rms": 0.0030636741288491962
+          }
+        },
+        {
+          "frameRange": [
+            1036800,
+            1152000
+          ],
+          "left": {
+            "peak": 0.01634255424141884,
+            "rms": 0.004062495115228855
+          },
+          "right": {
+            "peak": 0.018249915912747383,
+            "rms": 0.004173421870762514
+          },
+          "mid": {
+            "peak": 0.016988856717944145,
+            "rms": 0.0037920164918192377
+          }
+        },
+        {
+          "frameRange": [
+            1152000,
+            1267200
+          ],
+          "left": {
+            "peak": 0.042624082416296005,
+            "rms": 0.0072658908027115315
+          },
+          "right": {
+            "peak": 0.0442294217646122,
+            "rms": 0.007482431317020825
+          },
+          "mid": {
+            "peak": 0.0434267520904541,
+            "rms": 0.007006550611622158
+          }
+        },
+        {
+          "frameRange": [
+            1267200,
+            1382400
+          ],
+          "left": {
+            "peak": 0.05857117846608162,
+            "rms": 0.010006384228550137
+          },
+          "right": {
+            "peak": 0.058716095983982086,
+            "rms": 0.010001811113091369
+          },
+          "mid": {
+            "peak": 0.05864363722503185,
+            "rms": 0.009979348207548283
+          }
+        }
+      ]
+    },
+    "originalrepeat": {
+      "sha256": "fd61b79331c643ef94b4227499a9cfad00c0d7be9486ce6365de39dc332152c5",
+      "bytes": 11980868,
+      "frames": 1497600,
+      "seconds": 31.2,
+      "metrics": {
+        "frameRange": [
+          0,
+          1497600
+        ],
+        "left": {
+          "peak": 0.07493678480386734,
+          "rms": 0.009546007862568946
+        },
+        "right": {
+          "peak": 0.07424968481063843,
+          "rms": 0.009577932639860447
+        },
+        "mid": {
+          "peak": 0.07459323480725288,
+          "rms": 0.009464941256248938
+        }
+      },
+      "demoBarMetrics": [
+        {
+          "frameRange": [
+            0,
+            115200
+          ],
+          "left": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "right": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          },
+          "mid": {
+            "peak": 0.034258242696523666,
+            "rms": 0.016122122318602834
+          }
+        },
+        {
+          "frameRange": [
+            115200,
+            230400
+          ],
+          "left": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "right": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          },
+          "mid": {
+            "peak": 0.04299714416265488,
+            "rms": 0.018409815942510867
+          }
+        },
+        {
+          "frameRange": [
+            230400,
+            345600
+          ],
+          "left": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          },
+          "right": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          },
+          "mid": {
+            "peak": 0.036143217235803604,
+            "rms": 0.006410381789090172
+          }
+        },
+        {
+          "frameRange": [
+            345600,
+            460800
+          ],
+          "left": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          },
+          "right": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          },
+          "mid": {
+            "peak": 0.028263647109270096,
+            "rms": 0.006933890169835164
+          }
+        },
+        {
+          "frameRange": [
+            460800,
+            576000
+          ],
+          "left": {
+            "peak": 0.029026111587882042,
+            "rms": 0.006634597666290291
+          },
+          "right": {
+            "peak": 0.029609614983201027,
+            "rms": 0.006782306437682474
+          },
+          "mid": {
+            "peak": 0.027626147493720055,
+            "rms": 0.006149507065422083
+          }
+        },
+        {
+          "frameRange": [
+            576000,
+            691200
+          ],
+          "left": {
+            "peak": 0.07493678480386734,
+            "rms": 0.011347335530878345
+          },
+          "right": {
+            "peak": 0.07424968481063843,
+            "rms": 0.011460771807935121
+          },
+          "mid": {
+            "peak": 0.07459323480725288,
+            "rms": 0.011087345541144466
+          }
+        },
+        {
+          "frameRange": [
+            691200,
+            806400
+          ],
+          "left": {
+            "peak": 0.023183852434158325,
+            "rms": 0.00822281028962101
+          },
+          "right": {
+            "peak": 0.023253265768289566,
+            "rms": 0.008217081398002174
+          },
+          "mid": {
+            "peak": 0.023218559101223946,
+            "rms": 0.008207996269305028
+          }
+        },
+        {
+          "frameRange": [
+            806400,
+            921600
+          ],
+          "left": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "right": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          },
+          "mid": {
+            "peak": 0.019704431295394897,
+            "rms": 0.008671878587891129
+          }
+        },
+        {
+          "frameRange": [
+            921600,
+            1036800
+          ],
+          "left": {
+            "peak": 0.018744008615612984,
+            "rms": 0.00328286366700519
+          },
+          "right": {
+            "peak": 0.016922779381275177,
+            "rms": 0.0031974229203214446
+          },
+          "mid": {
+            "peak": 0.017229357734322548,
+            "rms": 0.0030636741288491962
+          }
+        },
+        {
+          "frameRange": [
+            1036800,
+            1152000
+          ],
+          "left": {
+            "peak": 0.01634255424141884,
+            "rms": 0.004062495115228855
+          },
+          "right": {
+            "peak": 0.018249915912747383,
+            "rms": 0.004173421870762514
+          },
+          "mid": {
+            "peak": 0.016988856717944145,
+            "rms": 0.0037920164918192377
+          }
+        },
+        {
+          "frameRange": [
+            1152000,
+            1267200
+          ],
+          "left": {
+            "peak": 0.042624082416296005,
+            "rms": 0.0072658908027115315
+          },
+          "right": {
+            "peak": 0.0442294217646122,
+            "rms": 0.007482431317020825
+          },
+          "mid": {
+            "peak": 0.0434267520904541,
+            "rms": 0.007006550611622158
+          }
+        },
+        {
+          "frameRange": [
+            1267200,
+            1382400
+          ],
+          "left": {
+            "peak": 0.05857117846608162,
+            "rms": 0.010006384228550137
+          },
+          "right": {
+            "peak": 0.058716095983982086,
+            "rms": 0.010001811113091369
+          },
+          "mid": {
+            "peak": 0.05864363722503185,
+            "rms": 0.009979348207548283
+          }
+        }
+      ]
+    }
+  },
+  "stereoMetricDefinitions": {
+    "leftRight": "For each channel independently: peak=max(abs(sample)) and RMS=sqrt(mean(sample^2)) over the exact frame range.",
+    "mid": "First construct mid[n]=(left[n]+right[n])/2, then compute the same peak/RMS on mid.",
+    "demoBars": "At 100 BPM and 960 ticks/beat, one bar is exactly 115200 frames at 48 kHz. Demo-bar ranges are half-open [barIndex*115200,(barIndex+1)*115200).",
+    "headroomMargin": "demoBarHeadroomMargin = 1 - max(left peak,right peak) within that demo bar after the master trim; this is rendered-mix margin, not raw oscillator headroom. Release tails can enter the following bar."
+  },
+  "limitations": [
+    "One-bar demos are compact playable register/response demonstrations, not full musical arrangements.",
+    "Rendered headroom is after master trim and can include release tails; it is not raw oscillator or true peak headroom.",
+    "No named macro objects exist in the exposed CLI patch format, so no macro support is claimed; only direct matrix routes are reported.",
+    "Atmospheric/transition sounds are pitched Forge voices even when used as transition color; they are not dedicated noise/riser DSP.",
+    "Offline render/hash/peak/RMS evidence only; no acoustic listening, realtime CPU or hosted-performance claim."
+  ],
+  "fileSha256": {
+    "performance-sounds/fw265-anchor-wire-sub.patch.json": "12770df74fea3907a95fcf0d6448261124e9f9274b0ee0cde4012d219444e1e1",
+    "performance-sounds/fw266-copperline-electric-bass.patch.json": "6ee6c773c68b3d10c6e789423474c6a07719bb861b62fb2c127cfc3347fea019",
+    "performance-sounds/fw267-prism-reed-pluck.patch.json": "eb9cc34d1d41f5723aa2bed5f103ec56061254bdfb851b7ce918568de24f6f95",
+    "performance-sounds/fw268-vector-reed-articulator.patch.json": "f555a78a6e2b630f29effc734c8ef270999944f132eeabb925c3f91207260f6f",
+    "performance-sounds/fw269-aerial-field-atmosphere.patch.json": "1f034f89ad89c997cbf1dab659518ba5851b0ed239ff35619ceff2c3d077a609",
+    "performance-sounds/fw270-copper-chorus-poly-keys.patch.json": "dc1f99aa3b59b8d2a371fc4bd6e1be09a1ff931bb9e3c9ada79a609fd14e6ab3",
+    "performance-sounds/fw271-meridian-bright-lead.patch.json": "180f5d00e172975d4bba106fba43223558dd2382340b2cf5f4380cd96dc61764",
+    "performance-sounds/fw272-smoked-glass-lead.patch.json": "f238a05929c6c94d33088cc9fceb52cbd9e6cae94a33f04c854db659291b66b9",
+    "performance-sounds/fw273-shuttered-choir-gate.patch.json": "77745217a3c1514d4d33db6f88aa578205951f2a0a44707cb9ed0e721ed2e23e",
+    "performance-sounds/fw274-a7-horizon-transition.patch.json": "cff58a2c3afbc0bb8f313cb0b1676ccdb3c8d677091dd853d153c4536f16341c",
+    "performance-sounds/fw275-bloom-grid-percussion.patch.json": "050a6ee8f9fc03e93b799ccce4667625530d83a7d3e2487082e849c9f4129748",
+    "performance-sounds/fw276-velvet-response-performance.patch.json": "e3ca10b837fc24ae556509b73d3660aeb887f70ad19fb02e45c040d83479f609",
+    "song-sketch/fw265-276-identity-variations-recipe.json": "e34e42ddd755f7c2927fc51a35a0bf07d26b53cd99e7b8c52f624c30371d9727",
+    "song-sketch/fw265-276-playable-demos-recipe.json": "6f67e1aba7f581264d58c7be32166b79f4efc6ca88527eb81a66d5f275241a8b",
+    "song-sketch/fw265-276-studio-role-index.json": "a15c44574e2f714d5271179e2c5401f75e11990d2d43689c329aeb4789796372",
+    "song-sketch/fw265-chord-inversion-feature-recipe.json": "3aaba339774dd5bcae6f08b1f1432aa94975c6bc15ffcf4c7c5854d10a84ede0",
+    "song-sketch/fw265-foundation-soundbank-1-recipe.json": "4d1dbcff7779e4eb73eb413fe59c433692cf5ab78cdbd14312d0d8a96ea00170",
+    "song-sketch/fw265-foundation-soundbank-2-recipe.json": "58f94b051d8b6f7d9eb4c4933a7bad1e52697bb74c69fe7b20aa65f6986f3d23",
+    "song-sketch/fw265-foundation-soundbank-3-recipe.json": "992b639141e23a54e163563f1e603ce749a6288d4a89efb6aeea0ad31b2a7c69",
+    "song-sketch/fw265-foundation-soundbank-4-recipe.json": "2974b10ed2efd2da3681c87f66fcaea817d374b6fbaab88e746851b5348d29c8",
+    "song-sketch/fw265-foundation-soundbank-5-recipe.json": "432c46c60b0eb975f13e274b167110c77a4d1961f267748ede1e0a683552bf73",
+    "song-sketch/fw265-foundation-soundbank-6-recipe.json": "7a329680d0a5953b6708a990d8d07050f7a43278e8593b2bf5ba33fc2ca5b73e",
+    "song-sketch/fw265-swung-grid-feature-recipe.json": "acdafbd671a449765ed7fa7ca94a680c274763b1e874668aae72c49e92b8efdd"
+  }
+}

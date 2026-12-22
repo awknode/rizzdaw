@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Meridian Bright Lead",
+      "notes": [
+        {
+          "start": 1440,
+          "duration": 420,
+          "key": 72,
+          "velocity": 66
+        },
+        {
+          "start": 2640,
+          "duration": 420,
+          "key": 74,
+          "velocity": 72
+        },
+        {
+          "start": 8160,
+          "duration": 420,
+          "key": 69,
+          "velocity": 60
+        },
+        {
+          "start": 9120,
+          "duration": 420,
+          "key": 72,
+          "velocity": 66
+        },
+        {
+          "start": 10320,
+          "duration": 420,
+          "key": 74,
+          "velocity": 72
+        },
+        {
+          "start": 15840,
+          "duration": 420,
+          "key": 71,
+          "velocity": 60
+        },
+        {
+          "start": 16800,
+          "duration": 420,
+          "key": 74,
+          "velocity": 66
+        },
+        {
+          "start": 18000,
+          "duration": 420,
+          "key": 76,
+          "velocity": 72
+        },
+        {
+          "start": 23520,
+          "duration": 420,
+          "key": 71,
+          "velocity": 60
+        },
+        {
+          "start": 24480,
+          "duration": 420,
+          "key": 74,
+          "velocity": 66
+        },
+        {
+          "start": 25680,
+          "duration": 420,
+          "key": 76,
+          "velocity": 72
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Smoked Glass Lead",
+      "notes": [
+        {
+          "start": 3840,
+          "duration": 520,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 4800,
+          "duration": 520,
+          "key": 62,
+          "velocity": 63
+        },
+        {
+          "start": 6240,
+          "duration": 520,
+          "key": 69,
+          "velocity": 68
+        },
+        {
+          "start": 11520,
+          "duration": 520,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 12480,
+          "duration": 520,
+          "key": 62,
+          "velocity": 63
+        },
+        {
+          "start": 19200,
+          "duration": 520,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 20160,
+          "duration": 520,
+          "key": 62,
+          "velocity": 63
+        },
+        {
+          "start": 21600,
+          "duration": 520,
+          "key": 69,
+          "velocity": 68
+        },
+        {
+          "start": 26880,
+          "duration": 520,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 27840,
+          "duration": 520,
+          "key": 62,
+          "velocity": 63
+        }
+      ]
+    }
+  ]
+}

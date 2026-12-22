@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Meridian Bright Lead",
+      "clip": "Lead Reprise",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 480,
+        "chord_inversion": 1,
+        "copy": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Shuttered Choir Gate",
+      "notes": [
+        {
+          "start": 1920,
+          "duration": 140,
+          "key": 50,
+          "velocity": 36
+        },
+        {
+          "start": 3840,
+          "duration": 140,
+          "key": 57,
+          "velocity": 38
+        },
+        {
+          "start": 5760,
+          "duration": 140,
+          "key": 57,
+          "velocity": 38
+        },
+        {
+          "start": 7680,
+          "duration": 140,
+          "key": 64,
+          "velocity": 40
+        },
+        {
+          "start": 9600,
+          "duration": 140,
+          "key": 64,
+          "velocity": 40
+        },
+        {
+          "start": 11520,
+          "duration": 140,
+          "key": 50,
+          "velocity": 42
+        },
+        {
+          "start": 15360,
+          "duration": 140,
+          "key": 57,
+          "velocity": 44
+        },
+        {
+          "start": 17280,
+          "duration": 140,
+          "key": 57,
+          "velocity": 44
+        },
+        {
+          "start": 19200,
+          "duration": 140,
+          "key": 64,
+          "velocity": 46
+        },
+        {
+          "start": 21120,
+          "duration": 140,
+          "key": 64,
+          "velocity": 46
+        }
+      ]
+    }
+  ]
+}

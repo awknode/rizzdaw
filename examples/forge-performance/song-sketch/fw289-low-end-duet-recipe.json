@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Anchor Wire Sub",
+      "notes": [
+        {
+          "start": 2400,
+          "duration": 420,
+          "key": 45,
+          "velocity": 62
+        },
+        {
+          "start": 8160,
+          "duration": 700,
+          "key": 41,
+          "velocity": 58
+        },
+        {
+          "start": 10080,
+          "duration": 420,
+          "key": 48,
+          "velocity": 62
+        },
+        {
+          "start": 15840,
+          "duration": 700,
+          "key": 38,
+          "velocity": 58
+        },
+        {
+          "start": 17760,
+          "duration": 420,
+          "key": 45,
+          "velocity": 62
+        },
+        {
+          "start": 23520,
+          "duration": 700,
+          "key": 41,
+          "velocity": 58
+        },
+        {
+          "start": 25440,
+          "duration": 420,
+          "key": 48,
+          "velocity": 62
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Copperline Electric Bass",
+      "notes": [
+        {
+          "start": 1440,
+          "duration": 280,
+          "key": 50,
+          "velocity": 58
+        },
+        {
+          "start": 2880,
+          "duration": 280,
+          "key": 48,
+          "velocity": 64
+        },
+        {
+          "start": 5280,
+          "duration": 280,
+          "key": 46,
+          "velocity": 58
+        },
+        {
+          "start": 6720,
+          "duration": 280,
+          "key": 44,
+          "velocity": 64
+        },
+        {
+          "start": 9120,
+          "duration": 280,
+          "key": 53,
+          "velocity": 58
+        },
+        {
+          "start": 10560,
+          "duration": 280,
+          "key": 51,
+          "velocity": 64
+        },
+        {
+          "start": 16800,
+          "duration": 280,
+          "key": 50,
+          "velocity": 62
+        },
+        {
+          "start": 18240,
+          "duration": 280,
+          "key": 48,
+          "velocity": 64
+        },
+        {
+          "start": 20640,
+          "duration": 280,
+          "key": 46,
+          "velocity": 62
+        },
+        {
+          "start": 22080,
+          "duration": 280,
+          "key": 44,
+          "velocity": 64
+        },
+        {
+          "start": 24480,
+          "duration": 280,
+          "key": 53,
+          "velocity": 62
+        },
+        {
+          "start": 25920,
+          "duration": 280,
+          "key": 51,
+          "velocity": 64
+        }
+      ]
+    }
+  ]
+}

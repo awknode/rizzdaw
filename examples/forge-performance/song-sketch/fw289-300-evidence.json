@@ -1,0 +1,897 @@
+{
+  "schema": 1,
+  "assignment": "FW289-300",
+  "cli": {
+    "commit": "db0b9ff0f86af74bcd9613da0c22f2883f142a3c",
+    "binarySha256": "38ddf6712a1c053764f1a044e516e4d360dfa42da0dd6349763e65f3c94b6719",
+    "actionsSchemaSha256": "09725eefd3b915ec2570657e512603266a76d4ea5c6e877ef68d3da415350aa5"
+  },
+  "chain": {
+    "invocations": 52,
+    "exitZero": 52,
+    "unexpectedNonzero": 0,
+    "intentionalNonzero": 0,
+    "results": [
+      {
+        "index": 1,
+        "name": "low-end blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 2,
+        "name": "low-end foundation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 3,
+        "name": "low-end duet",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 4,
+        "name": "low-end validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 5,
+        "name": "low-end inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 6,
+        "name": "low-end render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 7,
+        "name": "pluck-articulated blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 8,
+        "name": "pluck-articulated foundation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 9,
+        "name": "pluck-articulated duet",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 10,
+        "name": "pluck-articulated validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 11,
+        "name": "pluck-articulated inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 12,
+        "name": "pluck-articulated render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 13,
+        "name": "pad-keys blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 14,
+        "name": "pad-keys foundation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 15,
+        "name": "pad-keys duet",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 16,
+        "name": "pad-keys validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 17,
+        "name": "pad-keys inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 18,
+        "name": "pad-keys render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 19,
+        "name": "leads blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 20,
+        "name": "leads foundation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 21,
+        "name": "leads duet",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 22,
+        "name": "leads validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 23,
+        "name": "leads inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 24,
+        "name": "leads render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 25,
+        "name": "gate-transition blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 26,
+        "name": "gate-transition foundation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 27,
+        "name": "gate-transition duet",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 28,
+        "name": "gate-transition validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 29,
+        "name": "gate-transition inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 30,
+        "name": "gate-transition render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 31,
+        "name": "performance blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 32,
+        "name": "performance foundation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 33,
+        "name": "performance duet",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 34,
+        "name": "performance validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 35,
+        "name": "performance inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 36,
+        "name": "performance render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 37,
+        "name": "single-hand apply",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 38,
+        "name": "single-hand validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 39,
+        "name": "single-hand inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 40,
+        "name": "single-hand render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 41,
+        "name": "sparse apply",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 42,
+        "name": "sparse validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 43,
+        "name": "sparse inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 44,
+        "name": "sparse render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 45,
+        "name": "softer apply",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 46,
+        "name": "softer validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 47,
+        "name": "softer inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 48,
+        "name": "softer render",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 49,
+        "name": "simplified-gate apply",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 50,
+        "name": "simplified-gate validate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 51,
+        "name": "simplified-gate inspect",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 52,
+        "name": "simplified-gate render",
+        "exit": 0,
+        "stderr": ""
+      }
+    ]
+  },
+  "grid": "D minor, 108 BPM, 4/4, Dm-Bb-F-C twice per 8-bar cell",
+  "lucasSheetStatus": "exact Lucas phrase sheet unavailable in this lane; provisional gaps used",
+  "provisionalLucasGaps": [
+    "bar1 beat1 ticks0..960",
+    "bar4 beats3-4",
+    "bar8 second half"
+  ],
+  "projects": {
+    "sha256": {
+      "low-end": "00515bb0adb4a294ce97f9188613383ea95da423dce4f6d3f3c36aa10529ee15",
+      "pluck-articulated": "2180ab8d9ad2cf5f863280f961b698e9956a1e3331be7b3c775401fd99ec6588",
+      "pad-keys": "bdaf94e589c54193c5e4733c479e853248aba9dfd756be8b510dcfc1be1903bc",
+      "leads": "5a3e81b4315bb07116dfec32f6d2758c3bab5078ac33a0f461c895314fdcf2d0",
+      "gate-transition": "f6eb8bbef2e78ea11c6a15b3e5779e2cf12c2c520dcc1b98f83419dc467ca2f6",
+      "performance": "316000d7461eae5600df2e9470fd3fb4bab7915b4c95483fb7b0c5222eaa5a8d"
+    },
+    "revision": {
+      "low-end": "55843480151b756d2831b8a052d95ab92e959503fe424a87e417141c3446ea8a",
+      "pluck-articulated": "7684d33eda9bb5c697ed64da78d6d3537b21200d077538959f7c90686aaa32d0",
+      "pad-keys": "c8a99ccd24d93fe4d66e5376c14233d40dd256116559b1352692ca232b0d2572",
+      "leads": "10b29e5e5ed0f91e2f3dde00fe2fb29d7a55c673671633fc7d559aa29cac0eba",
+      "gate-transition": "8cd1e2115c9070480826f49d9bbd04fe3dff245a6c1168f989fe797e40ca6065",
+      "performance": "729c2a29dd2912e9fbedb5efbfcb1216de026facfca76fab80b4ff38a8d8c2c3"
+    }
+  },
+  "pairRows": [
+    {
+      "order": 1,
+      "id": "low-end",
+      "label": "sub/electric pickup and response",
+      "voices": [
+        "Anchor Wire Sub",
+        "Copperline Electric Bass"
+      ],
+      "recipes": [
+        "fw289-low-end-foundation-recipe.json",
+        "fw289-low-end-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Anchor Wire Sub": "24..40",
+        "Copperline Electric Bass": "28..48"
+      },
+      "articulations": "long sub roots, short electric pickup syncopation",
+      "howToHear": "listen for sub pickup first, electric bass answer in mid register",
+      "noteCounts": {
+        "Anchor Wire Sub": 7,
+        "Copperline Electric Bass": 12
+      },
+      "writtenRanges": {
+        "Anchor Wire Sub": [
+          38,
+          48
+        ],
+        "Copperline Electric Bass": [
+          44,
+          53
+        ]
+      },
+      "savedReopenedNoteCounts": {
+        "Anchor Wire Sub": 7,
+        "Copperline Electric Bass": 12
+      },
+      "savedReopenedMatchesIndex": true,
+      "render": "low-end"
+    },
+    {
+      "order": 2,
+      "id": "pluck-articulated",
+      "label": "pluck and articulated answer",
+      "voices": [
+        "Prism Reed Pluck",
+        "Vector Reed Articulator"
+      ],
+      "recipes": [
+        "fw289-pluck-articulated-foundation-recipe.json",
+        "fw289-pluck-articulated-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Prism Reed Pluck": "55..79",
+        "Vector Reed Articulator": "48..72"
+      },
+      "articulations": "short plucks, accented articulated answers",
+      "howToHear": "listen for plucked question then articulated synth answer",
+      "noteCounts": {
+        "Prism Reed Pluck": 10,
+        "Vector Reed Articulator": 12
+      },
+      "writtenRanges": {
+        "Prism Reed Pluck": [
+          62,
+          77
+        ],
+        "Vector Reed Articulator": [
+          58,
+          67
+        ]
+      },
+      "savedReopenedNoteCounts": {
+        "Prism Reed Pluck": 10,
+        "Vector Reed Articulator": 12
+      },
+      "savedReopenedMatchesIndex": true,
+      "render": "pluck-articulated"
+    },
+    {
+      "order": 3,
+      "id": "pad-keys",
+      "label": "pad space and keys syncopation",
+      "voices": [
+        "Aerial Field Atmosphere",
+        "Copper Chorus Poly Keys"
+      ],
+      "recipes": [
+        "fw289-pad-keys-foundation-recipe.json",
+        "fw289-pad-keys-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Aerial Field Atmosphere": "45..72",
+        "Copper Chorus Poly Keys": "53..81"
+      },
+      "articulations": "sustained pad chords, syncopated two-note keys stabs",
+      "howToHear": "listen for pad space, then syncopated keys inside the space",
+      "noteCounts": {
+        "Aerial Field Atmosphere": 9,
+        "Copper Chorus Poly Keys": 32
+      },
+      "writtenRanges": {
+        "Aerial Field Atmosphere": [
+          50,
+          65
+        ],
+        "Copper Chorus Poly Keys": [
+          58,
+          77
+        ]
+      },
+      "savedReopenedNoteCounts": {
+        "Aerial Field Atmosphere": 9,
+        "Copper Chorus Poly Keys": 32
+      },
+      "savedReopenedMatchesIndex": true,
+      "render": "pad-keys"
+    },
+    {
+      "order": 4,
+      "id": "leads",
+      "label": "lead A call and lead B counterline",
+      "voices": [
+        "Meridian Bright Lead",
+        "Smoked Glass Lead"
+      ],
+      "recipes": [
+        "fw289-leads-foundation-recipe.json",
+        "fw289-leads-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Meridian Bright Lead": "67..91",
+        "Smoked Glass Lead": "55..79"
+      },
+      "articulations": "legato calls, lower sustained counterline",
+      "howToHear": "listen for bright call and darker lower counterline",
+      "noteCounts": {
+        "Meridian Bright Lead": 11,
+        "Smoked Glass Lead": 10
+      },
+      "writtenRanges": {
+        "Meridian Bright Lead": [
+          69,
+          76
+        ],
+        "Smoked Glass Lead": [
+          62,
+          69
+        ]
+      },
+      "savedReopenedNoteCounts": {
+        "Meridian Bright Lead": 11,
+        "Smoked Glass Lead": 10
+      },
+      "savedReopenedMatchesIndex": true,
+      "render": "leads"
+    },
+    {
+      "order": 5,
+      "id": "gate-transition",
+      "label": "gated texture and transition",
+      "voices": [
+        "Shuttered Choir Gate",
+        "A7 Horizon Transition"
+      ],
+      "recipes": [
+        "fw289-gate-transition-foundation-recipe.json",
+        "fw289-gate-transition-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Shuttered Choir Gate": "48..76",
+        "A7 Horizon Transition": "36..84"
+      },
+      "articulations": "short repeated gate pulses, rising transition tones",
+      "howToHear": "listen for rhythmic gate opening into transition lift",
+      "noteCounts": {
+        "Shuttered Choir Gate": 21,
+        "A7 Horizon Transition": 6
+      },
+      "writtenRanges": {
+        "Shuttered Choir Gate": [
+          50,
+          69
+        ],
+        "A7 Horizon Transition": [
+          57,
+          76
+        ]
+      },
+      "savedReopenedNoteCounts": {
+        "Shuttered Choir Gate": 21,
+        "A7 Horizon Transition": 6
+      },
+      "savedReopenedMatchesIndex": true,
+      "render": "gate-transition"
+    },
+    {
+      "order": 6,
+      "id": "performance",
+      "label": "percussion and velocity performance",
+      "voices": [
+        "Bloom Grid Percussion",
+        "Velvet Response Performance"
+      ],
+      "recipes": [
+        "fw289-performance-foundation-recipe.json",
+        "fw289-performance-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Bloom Grid Percussion": "35..72 timbral",
+        "Velvet Response Performance": "48..84"
+      },
+      "articulations": "grid percussion, repeated-pitch velocity response",
+      "howToHear": "listen for percussion grid then velocity-generated melodic accents",
+      "noteCounts": {
+        "Bloom Grid Percussion": 37,
+        "Velvet Response Performance": 22
+      },
+      "writtenRanges": {
+        "Bloom Grid Percussion": [
+          36,
+          49
+        ],
+        "Velvet Response Performance": [
+          62,
+          72
+        ]
+      },
+      "savedReopenedNoteCounts": {
+        "Bloom Grid Percussion": 37,
+        "Velvet Response Performance": 22
+      },
+      "savedReopenedMatchesIndex": true,
+      "render": "performance"
+    }
+  ],
+  "fallbacks": [
+    {
+      "fallback": "single-hand",
+      "basePair": "pad-keys",
+      "renderDistinct": true,
+      "noteCountsBefore": {
+        "Aerial Field Atmosphere": 9,
+        "Copper Chorus Poly Keys": 32
+      },
+      "noteCountsAfter": {
+        "Aerial Field Atmosphere": 9,
+        "Copper Chorus Poly Keys": 16
+      },
+      "headroomMargin": 0.9512878768146038,
+      "unclippedNonzero": true
+    },
+    {
+      "fallback": "sparse",
+      "basePair": "low-end",
+      "renderDistinct": true,
+      "noteCountsBefore": {
+        "Anchor Wire Sub": 7,
+        "Copperline Electric Bass": 12
+      },
+      "noteCountsAfter": {
+        "Anchor Wire Sub": 7,
+        "Copperline Electric Bass": 6
+      },
+      "headroomMargin": 0.9610243029892445,
+      "unclippedNonzero": true
+    },
+    {
+      "fallback": "softer",
+      "basePair": "leads",
+      "renderDistinct": true,
+      "noteCountsBefore": {
+        "Meridian Bright Lead": 11,
+        "Smoked Glass Lead": 10
+      },
+      "noteCountsAfter": {
+        "Meridian Bright Lead": 11,
+        "Smoked Glass Lead": 10
+      },
+      "headroomMargin": 0.9795277342200279,
+      "unclippedNonzero": true
+    },
+    {
+      "fallback": "simplified-gate",
+      "basePair": "gate-transition",
+      "renderDistinct": true,
+      "noteCountsBefore": {
+        "Shuttered Choir Gate": 21,
+        "A7 Horizon Transition": 6
+      },
+      "noteCountsAfter": {
+        "Shuttered Choir Gate": 10,
+        "A7 Horizon Transition": 6
+      },
+      "headroomMargin": 0.9850075338035822,
+      "unclippedNonzero": true
+    }
+  ],
+  "renderEvidence": {
+    "low-end": {
+      "sha256": "b5526071e2a60b43579a2fa57f85d68abb644fc72a17602dcc95ae939e4ec54d",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.05488315224647522,
+        "rms": 0.009645798081271346
+      },
+      "right": {
+        "peak": 0.05488315224647522,
+        "rms": 0.009645798081271346
+      },
+      "mid": {
+        "peak": 0.05488315224647522,
+        "rms": 0.009645798081271346
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9451168477535248
+    },
+    "pluck-articulated": {
+      "sha256": "e154d430eb9719855f85f25e0804c71fa54d65b7dcd065ec5da1674c5cc92c8d",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.03021601401269436,
+        "rms": 0.0035928163902348184
+      },
+      "right": {
+        "peak": 0.03021601401269436,
+        "rms": 0.0035928163902348184
+      },
+      "mid": {
+        "peak": 0.03021601401269436,
+        "rms": 0.0035928163902348184
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9697839859873056
+    },
+    "pad-keys": {
+      "sha256": "28673d1c3e2d72bd38ba9fcfcc2e8ae2e114d24eef48e8b517abfaf9bac0a270",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.04887159541249275,
+        "rms": 0.006472725311031415
+      },
+      "right": {
+        "peak": 0.04818513244390488,
+        "rms": 0.006336483813163135
+      },
+      "mid": {
+        "peak": 0.04608586244285107,
+        "rms": 0.006195021157620269
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9511284045875072
+    },
+    "leads": {
+      "sha256": "3da746a4aee185ad9169a01dfe6c228cf6236608d391681ca5004daa3fa5dbec",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.021912038326263428,
+        "rms": 0.005590074592861032
+      },
+      "right": {
+        "peak": 0.021912038326263428,
+        "rms": 0.005590074592861032
+      },
+      "mid": {
+        "peak": 0.021912038326263428,
+        "rms": 0.005590074592861032
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9780879616737366
+    },
+    "gate-transition": {
+      "sha256": "17657a4cc667dc62a468999c9c9473c8bf19835a5f3f709d1e95916a2e580e5c",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.017785778269171715,
+        "rms": 0.002053389945002412
+      },
+      "right": {
+        "peak": 0.015276934020221233,
+        "rms": 0.0019689500168304955
+      },
+      "mid": {
+        "peak": 0.016531356144696474,
+        "rms": 0.001864780663995373
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9822142217308283
+    },
+    "performance": {
+      "sha256": "b4dd61f22dfe2c93b6cb853a2bb80457bfefa8d70c807f2597a0014ba6fb7dd6",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.04617026820778847,
+        "rms": 0.005248112239532918
+      },
+      "right": {
+        "peak": 0.04617026820778847,
+        "rms": 0.005248112239532918
+      },
+      "mid": {
+        "peak": 0.04617026820778847,
+        "rms": 0.005248112239532918
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9538297317922115
+    },
+    "single-hand": {
+      "sha256": "f194044b65357d0b4c91f3a5c57107608f7e3c1e46636f4259730dedfeeb886e",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.048712123185396194,
+        "rms": 0.005181337394867974
+      },
+      "right": {
+        "peak": 0.04760591313242912,
+        "rms": 0.005016838601243992
+      },
+      "mid": {
+        "peak": 0.04815901815891266,
+        "rms": 0.004833440853541917
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9512878768146038
+    },
+    "sparse": {
+      "sha256": "4cfea9f82c5ec170b0236b7f707afad0b3bc2b5b3a1d4682a18ffdbbd2363b9a",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.03897569701075554,
+        "rms": 0.007898576308256442
+      },
+      "right": {
+        "peak": 0.03897569701075554,
+        "rms": 0.007898576308256442
+      },
+      "mid": {
+        "peak": 0.03897569701075554,
+        "rms": 0.007898576308256442
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9610243029892445
+    },
+    "softer": {
+      "sha256": "7ecf4a8cf1eea8c61e28a8f04efaf55fe6600437be026becff3cea3e9e646b44",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.020472265779972076,
+        "rms": 0.004965518581555828
+      },
+      "right": {
+        "peak": 0.020472265779972076,
+        "rms": 0.004965518581555828
+      },
+      "mid": {
+        "peak": 0.020472265779972076,
+        "rms": 0.004965518581555828
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9795277342200279
+    },
+    "simplified-gate": {
+      "sha256": "3c32d5bd5c6a080b8e11eb27a5957c1a126f1023d5f95c330ed72fa01849c3e0",
+      "bytes": 7680068,
+      "frames": 960000,
+      "seconds": 20.0,
+      "left": {
+        "peak": 0.014992466196417809,
+        "rms": 0.0016635624067237995
+      },
+      "right": {
+        "peak": 0.014067115262150764,
+        "rms": 0.0016136915769767884
+      },
+      "mid": {
+        "peak": 0.013860981911420822,
+        "rms": 0.0015169249885027545
+      },
+      "nonzero": true,
+      "unclipped": true,
+      "headroomMargin": 0.9850075338035822
+    }
+  },
+  "stereoMetricDefinitions": {
+    "leftRight": "For each channel independently: peak=max(abs(sample)) and RMS=sqrt(mean(sample^2)) over the whole render.",
+    "mid": "First construct mid[n]=(left[n]+right[n])/2, then compute same peak/RMS.",
+    "headroomMargin": "1 - max(left peak,right peak) after master trim; not true-peak or raw oscillator headroom."
+  },
+  "gaps": [
+    "Lucas exact phrase sheet was not available; gaps are provisional rather than matched to his entries.",
+    "Duets are companion practice materials, not proof of Studio Ensemble browser presentation.",
+    "No program-change or Studio import behavior is claimed."
+  ],
+  "limitations": [
+    "Offline validation/render evidence only; no acoustic listening, realtime CPU or hosted-performance claim.",
+    "Pair renders are short demonstrations, not complete arrangements."
+  ],
+  "fileSha256": {
+    "fw289-300-companion-index.json": "200f424c2574bdcc05e6e14bf5be676e2afd1980bf6f309b28201778e2d4b4c8",
+    "fw289-gate-transition-duet-recipe.json": "7550bc4694ff3709c115f8f0cf9cbdff5bbd07bbf2c93459e5fa32716ce578dd",
+    "fw289-gate-transition-foundation-recipe.json": "b64b543c483f13901b7374681ba8b468ff4553d73d666575799572cc3cf9bb41",
+    "fw289-leads-duet-recipe.json": "e1b770378082428c0f64781104f168532b98dc71ed7b6bc817b239a1f8113169",
+    "fw289-leads-foundation-recipe.json": "52307f4eeefa7ffa96ecf401e41124854e3570ad2ddacc4952f4ae1cf9653269",
+    "fw289-low-end-duet-recipe.json": "0a1b2f2c3d37f2ab9b1202afa43a38073e15fe9f9613d2766e0ffe46024979eb",
+    "fw289-low-end-foundation-recipe.json": "273ae17e3854fa95805e7588cbe938cbd9dddb5122c411acbe86c3684fbf5b1d",
+    "fw289-pad-keys-duet-recipe.json": "ce995549ebe242a3524a18cd56ee98fb7c4b617c0cf6bdbca05fab3f30fbdfb8",
+    "fw289-pad-keys-foundation-recipe.json": "494aaf7002889d609ab9e5f67f121698d4242a010f16c3cae56164bbc6432689",
+    "fw289-performance-duet-recipe.json": "35489cb682fae60490b2008900bc3f2753a5e6bf877100468a0376f52e2b8d6f",
+    "fw289-performance-foundation-recipe.json": "01e39b436a13a5f5918a5c71415f9d18c6d476a5254596cb337234649485bb01",
+    "fw289-pluck-articulated-duet-recipe.json": "d81c33d076273b1f8bb75474cd4f8d528714666d6239a5e4976c482248f41617",
+    "fw289-pluck-articulated-foundation-recipe.json": "7e7520a2326829fc3113757d31462ace5ffb7cfc3e624a821bc759d96dd42397",
+    "fw289-simplified-gate-fallback-recipe.json": "2b0f212673163c6c1ca8d4616ef47a3f37385b80123244922ab8193ccdc018e3",
+    "fw289-single-hand-voicing-fallback-recipe.json": "1b7b2f268431decc2e7d3c6fd016e96e39358ef36903c04ef31bf2ec93650cf5",
+    "fw289-softer-register-fallback-recipe.json": "526d3bf63e3787c9918ee7723b795e2f9b351e919843b48cf4f4a30339ffd134",
+    "fw289-sparse-accompaniment-fallback-recipe.json": "c2b968834da18b921e1e178ebbf5f8aff27ff66e99b52e49f62008d9d616776e"
+  }
+}

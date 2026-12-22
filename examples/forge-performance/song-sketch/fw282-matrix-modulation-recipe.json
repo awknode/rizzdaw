@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Aerial Field Atmosphere",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.5
+        },
+        {
+          "tick": 30720,
+          "value": 0.68
+        },
+        {
+          "tick": 61440,
+          "value": 0.54
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Meridian Bright Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.5
+        },
+        {
+          "tick": 30720,
+          "value": 0.74
+        },
+        {
+          "tick": 61440,
+          "value": 0.58
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Copper Chorus Poly Keys",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.58
+        },
+        {
+          "tick": 30720,
+          "value": 0.72
+        },
+        {
+          "tick": 61440,
+          "value": 0.6
+        }
+      ]
+    }
+  ]
+}

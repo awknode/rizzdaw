@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Prism Reed Pluck",
+      "notes": [
+        {
+          "start": 1200,
+          "duration": 150,
+          "key": 74,
+          "velocity": 68
+        },
+        {
+          "start": 8160,
+          "duration": 150,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 8520,
+          "duration": 150,
+          "key": 72,
+          "velocity": 63
+        },
+        {
+          "start": 8880,
+          "duration": 150,
+          "key": 77,
+          "velocity": 68
+        },
+        {
+          "start": 15840,
+          "duration": 150,
+          "key": 62,
+          "velocity": 58
+        },
+        {
+          "start": 16200,
+          "duration": 150,
+          "key": 69,
+          "velocity": 63
+        },
+        {
+          "start": 16560,
+          "duration": 150,
+          "key": 74,
+          "velocity": 68
+        },
+        {
+          "start": 23520,
+          "duration": 150,
+          "key": 65,
+          "velocity": 58
+        },
+        {
+          "start": 23880,
+          "duration": 150,
+          "key": 72,
+          "velocity": 63
+        },
+        {
+          "start": 24240,
+          "duration": 150,
+          "key": 77,
+          "velocity": 68
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Vector Reed Articulator",
+      "notes": [
+        {
+          "start": 4560,
+          "duration": 220,
+          "key": 65,
+          "velocity": 62
+        },
+        {
+          "start": 5040,
+          "duration": 220,
+          "key": 60,
+          "velocity": 68
+        },
+        {
+          "start": 5520,
+          "duration": 220,
+          "key": 58,
+          "velocity": 74
+        },
+        {
+          "start": 12240,
+          "duration": 220,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 12720,
+          "duration": 220,
+          "key": 62,
+          "velocity": 68
+        },
+        {
+          "start": 13200,
+          "duration": 220,
+          "key": 60,
+          "velocity": 74
+        },
+        {
+          "start": 19920,
+          "duration": 220,
+          "key": 65,
+          "velocity": 62
+        },
+        {
+          "start": 20400,
+          "duration": 220,
+          "key": 60,
+          "velocity": 68
+        },
+        {
+          "start": 20880,
+          "duration": 220,
+          "key": 58,
+          "velocity": 74
+        },
+        {
+          "start": 27600,
+          "duration": 220,
+          "key": 67,
+          "velocity": 62
+        },
+        {
+          "start": 28080,
+          "duration": 220,
+          "key": 62,
+          "velocity": 68
+        },
+        {
+          "start": 28560,
+          "duration": 220,
+          "key": 60,
+          "velocity": 74
+        }
+      ]
+    }
+  ]
+}

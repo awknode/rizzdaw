@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "master",
+      "volume_db": -3.0,
+      "unexpected_key": true
+    }
+  ]
+}

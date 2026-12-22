@@ -1,0 +1,470 @@
+{
+  "schema": 1,
+  "assignment": "FW277-288",
+  "cli": {
+    "commit": "db0b9ff0f86af74bcd9613da0c22f2883f142a3c",
+    "binarySha256": "38ddf6712a1c053764f1a044e516e4d360dfa42da0dd6349763e65f3c94b6719",
+    "actionsSchemaSha256": "09725eefd3b915ec2570657e512603266a76d4ea5c6e877ef68d3da415350aa5"
+  },
+  "chain": {
+    "invocations": 29,
+    "successful": 26,
+    "intentionalNonzero": 3,
+    "unexpectedNonzero": 0,
+    "results": [
+      {
+        "index": 1,
+        "name": "blank",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 2,
+        "name": "foundation1",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 3,
+        "name": "foundation2",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 4,
+        "name": "foundation3",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 5,
+        "name": "harmonic cell",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 6,
+        "name": "rhythm cell",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 7,
+        "name": "validate cell",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 8,
+        "name": "inspect cell",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 9,
+        "name": "editable duplicate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 10,
+        "name": "validate duplicate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 11,
+        "name": "inspect duplicate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 12,
+        "name": "render duplicate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 13,
+        "name": "pattern variation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 14,
+        "name": "point automation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 15,
+        "name": "matrix modulation",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 16,
+        "name": "returns",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 17,
+        "name": "sends",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 18,
+        "name": "gain staging",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 19,
+        "name": "validate primary",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 20,
+        "name": "inspect primary",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 21,
+        "name": "render primary",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 22,
+        "name": "render primary repeat",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 23,
+        "name": "alternate arrangement",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 24,
+        "name": "validate alternate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 25,
+        "name": "inspect alternate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 26,
+        "name": "render alternate",
+        "exit": 0,
+        "stderr": ""
+      },
+      {
+        "index": 27,
+        "name": "BLOCK incomplete chord",
+        "exit": 64,
+        "stderr": "{\"error\":{\"code\":\"invalid_action\",\"index\":0,\"message\":\"edit.chord_inversion: tick 0 needs more than 1 voices with distinct pitches spanning less than an octave\"},\"ok\":false,\"version\":1}\n"
+      },
+      {
+        "index": 28,
+        "name": "BLOCK overlap duplicate",
+        "exit": 64,
+        "stderr": "{\"error\":{\"code\":\"invalid_action\",\"index\":0,\"message\":\"midi_clip: overlaps clip \\\"Anchor Wire Sub\\\" (1832fd76-e1b9-4aac-aa64-0b2bea2eb00c)\"},\"ok\":false,\"version\":1}\n"
+      },
+      {
+        "index": 29,
+        "name": "BLOCK unknown key",
+        "exit": 64,
+        "stderr": "{\"error\":{\"code\":\"invalid_action\",\"index\":0,\"message\":\"master: unknown field \\\"unexpected_key\\\"\"},\"ok\":false,\"version\":1}\n"
+      }
+    ]
+  },
+  "projects": {
+    "sha256": {
+      "cell": "c0c429e52cc913678028a89b0b4ff4f5600ca183a96e33864bb164d61fb35ef2",
+      "duplicate": "393fc50b3e00a37e07de6181e9d290275c6e316351eeec5fcbd5cd2d4019d51c",
+      "primary": "fae592ac574b6c005f7edd2d11f0c57f7a42369a3717425416bedf1e5f6ba899",
+      "alternate": "1ab117e82d03f3e5f7286178f0bf932f8f218966b852f0e436c64407663b44c5"
+    },
+    "revision": {
+      "cell": "77a8013dea62624204200f09423f2a6ab4a5d99f104a19ef214bb847db97545d",
+      "duplicate": "74610ddea7518b8c7483fa1eabb2f916e6f4ae0d9fd999e82bd95b66ee163ed0",
+      "primary": "6ce7ff71def06c89f211fc5609c05781f152770b378a07b14edc7c094368b567",
+      "alternate": "e324881f7705a943597ea25cf4fd34211b9887990dbbf4a77715be8ce2758f70"
+    },
+    "trackCounts": {
+      "cell": 6,
+      "duplicate": 6,
+      "primary": 8,
+      "alternate": 8
+    }
+  },
+  "cells": {
+    "tempoBpm": 108,
+    "cellBars": 8,
+    "projectBars": 16,
+    "harmonicCell": "Dm-Bb-F-C twice in first 8 bars, close-voiced keys/pad plus answering lead",
+    "rhythmCell": "sub roots/pickups, percussion grid, transition lift in bar8",
+    "writtenCellNotes": 235,
+    "perVoiceCellNotes": {
+      "Aerial Field Atmosphere": 24,
+      "Copper Chorus Poly Keys": 72,
+      "Meridian Bright Lead": 24,
+      "Anchor Wire Sub": 23,
+      "Bloom Grid Percussion": 88,
+      "A7 Horizon Transition": 4
+    }
+  },
+  "editableDuplicate": {
+    "rows": [
+      {
+        "track": "Anchor Wire Sub",
+        "sourceClip": "Anchor Wire Sub",
+        "copyClip": "Sub Reprise",
+        "sourceMedia": "93235fa5-e44e-40e4-8dac-2ee96e231ca1",
+        "copyMedia": "7a0ca094-5d40-4cba-9a8c-8bf0bff5198b",
+        "independentMedia": true,
+        "copyStartsAtTick": 30720,
+        "copiedNotesInitiallyEqual": true,
+        "sourceUnchangedAfterVariation": true,
+        "copyChangedAfterVariation": false,
+        "copyNoteCount": 23
+      },
+      {
+        "track": "Copper Chorus Poly Keys",
+        "sourceClip": "Copper Chorus Poly Keys",
+        "copyClip": "Keys Reprise",
+        "sourceMedia": "835d5992-b3f6-49c7-b774-4d99f286d4a8",
+        "copyMedia": "0f32147c-c24e-4a73-996b-d9cce857d50c",
+        "independentMedia": true,
+        "copyStartsAtTick": 30720,
+        "copiedNotesInitiallyEqual": true,
+        "sourceUnchangedAfterVariation": true,
+        "copyChangedAfterVariation": true,
+        "copyNoteCount": 72
+      },
+      {
+        "track": "Aerial Field Atmosphere",
+        "sourceClip": "Aerial Field Atmosphere",
+        "copyClip": "Pad Reprise",
+        "sourceMedia": "0da0969d-cfad-4075-80d7-61de1f8f0aec",
+        "copyMedia": "3f88767c-9133-457a-9593-917cfeeae098",
+        "independentMedia": true,
+        "copyStartsAtTick": 30720,
+        "copiedNotesInitiallyEqual": true,
+        "sourceUnchangedAfterVariation": true,
+        "copyChangedAfterVariation": true,
+        "copyNoteCount": 24
+      },
+      {
+        "track": "Meridian Bright Lead",
+        "sourceClip": "Meridian Bright Lead",
+        "copyClip": "Lead Reprise",
+        "sourceMedia": "81d92a3a-c917-4725-b777-d4b0f35e5c33",
+        "copyMedia": "7d1bf374-4776-4899-99ac-f2d704387f2a",
+        "independentMedia": true,
+        "copyStartsAtTick": 30720,
+        "copiedNotesInitiallyEqual": true,
+        "sourceUnchangedAfterVariation": true,
+        "copyChangedAfterVariation": true,
+        "copyNoteCount": 24
+      },
+      {
+        "track": "Bloom Grid Percussion",
+        "sourceClip": "Bloom Grid Percussion",
+        "copyClip": "Percussion Reprise",
+        "sourceMedia": "66ee1e9b-0f45-45d8-9db4-632f9bae0d7d",
+        "copyMedia": "2498e88b-81be-4d22-bfaf-264c70e5b3c3",
+        "independentMedia": true,
+        "copyStartsAtTick": 30720,
+        "copiedNotesInitiallyEqual": true,
+        "sourceUnchangedAfterVariation": true,
+        "copyChangedAfterVariation": true,
+        "copyNoteCount": 88
+      },
+      {
+        "track": "A7 Horizon Transition",
+        "sourceClip": "A7 Horizon Transition",
+        "copyClip": "Transition Reprise",
+        "sourceMedia": "1458d7d1-73ee-40d6-8b4c-d08963f47545",
+        "copyMedia": "46352d2d-4d55-4a3d-b4e1-5b2c1816e071",
+        "independentMedia": true,
+        "copyStartsAtTick": 30720,
+        "copiedNotesInitiallyEqual": true,
+        "sourceUnchangedAfterVariation": true,
+        "copyChangedAfterVariation": false,
+        "copyNoteCount": 4
+      }
+    ],
+    "allIndependentMedia": true,
+    "allCopiesInitiallyEqual": true,
+    "allSourcesUnchangedAfterVariation": true
+  },
+  "arrangementWorkflow": {
+    "patternVariationChangedRowsByTrack": {
+      "Anchor Wire Sub": 0,
+      "Copper Chorus Poly Keys": 3,
+      "Aerial Field Atmosphere": 24,
+      "Meridian Bright Lead": 24,
+      "Bloom Grid Percussion": 72,
+      "A7 Horizon Transition": 0
+    },
+    "pointAutomation": "Lead volume -8/0/-4 dB, Keys pan -0.2/+0.2/-0.1, Percussion volume -5/0/-2 dB at exact points",
+    "matrixModulation": "Pad/Lead/Keys forge:matrix.1.depth exact point lanes in wire depth units",
+    "sends": "Pad/Lead/Transition to Cell Verb; Keys to Cell Echo",
+    "returns": "Cell Verb reverb and Cell Echo delay, each with exact return-volume point lanes",
+    "gainStaging": "track volume/pan recipe plus master -2.5 dB",
+    "alternateChangedRowsByTrack": {
+      "Anchor Wire Sub": 0,
+      "Copper Chorus Poly Keys": 3,
+      "Aerial Field Atmosphere": 0,
+      "Meridian Bright Lead": 12,
+      "Bloom Grid Percussion": 48,
+      "A7 Horizon Transition": 0
+    }
+  },
+  "savedReopenedComparison": {
+    "freshProcessGuarantee": "every validate/inspect/render invocation is a separate CLI process",
+    "primaryRepeatBitIdentical": true,
+    "finalValidateExit": 0,
+    "finalInspectExit": 0
+  },
+  "renderEvidence": {
+    "duplicate": {
+      "sha256": "711ffc7371d53f89a9456e7d584c8bab533bbc952c4c4f51192aa82b7391f05b",
+      "bytes": 14506732,
+      "frames": 1813333,
+      "seconds": 37.777770833333335,
+      "left": {
+        "peak": 0.11686166375875473,
+        "rms": 0.01952110037528358
+      },
+      "right": {
+        "peak": 0.10747919231653214,
+        "rms": 0.019485404584187255
+      },
+      "mid": {
+        "peak": 0.11217042803764343,
+        "rms": 0.0192123516084024
+      },
+      "headroomMargin": 0.8831383362412453
+    },
+    "primary": {
+      "sha256": "f4c635800598ba6423e52ddca101069ae507317ec88a83e569381861442932ea",
+      "bytes": 14506732,
+      "frames": 1813333,
+      "seconds": 37.777770833333335,
+      "left": {
+        "peak": 0.07490290701389313,
+        "rms": 0.013859110756292725
+      },
+      "right": {
+        "peak": 0.07600367069244385,
+        "rms": 0.013918711685022848
+      },
+      "mid": {
+        "peak": 0.07545328885316849,
+        "rms": 0.013787038388205415
+      },
+      "headroomMargin": 0.9239963293075562
+    },
+    "primaryrepeat": {
+      "sha256": "f4c635800598ba6423e52ddca101069ae507317ec88a83e569381861442932ea",
+      "bytes": 14506732,
+      "frames": 1813333,
+      "seconds": 37.777770833333335,
+      "left": {
+        "peak": 0.07490290701389313,
+        "rms": 0.013859110756292725
+      },
+      "right": {
+        "peak": 0.07600367069244385,
+        "rms": 0.013918711685022848
+      },
+      "mid": {
+        "peak": 0.07545328885316849,
+        "rms": 0.013787038388205415
+      },
+      "headroomMargin": 0.9239963293075562
+    },
+    "alternate": {
+      "sha256": "b6f14a58071e4ab940035304aa55b41f4f0b30096b597e05e99e253ec6a6b1c9",
+      "bytes": 14506732,
+      "frames": 1813333,
+      "seconds": 37.777770833333335,
+      "left": {
+        "peak": 0.07338259369134903,
+        "rms": 0.01385988730665316
+      },
+      "right": {
+        "peak": 0.07296965271234512,
+        "rms": 0.013931066262340773
+      },
+      "mid": {
+        "peak": 0.07316781207919121,
+        "rms": 0.013793662590833873
+      },
+      "headroomMargin": 0.926617406308651
+    }
+  },
+  "stereoMetricDefinitions": {
+    "leftRight": "For each channel independently: peak=max(abs(sample)) and RMS=sqrt(mean(sample^2)) over the whole render.",
+    "mid": "First construct mid[n]=(left[n]+right[n])/2, then compute the same peak/RMS on mid.",
+    "headroomMargin": "1 - max(left peak,right peak) for the whole render after final mix/master; not true-peak or raw oscillator headroom."
+  },
+  "blockerCases": [
+    {
+      "recipe": "fw287-blocker-incomplete-chord-recipe.json",
+      "exit": 64,
+      "stderr": "{\"error\":{\"code\":\"invalid_action\",\"index\":0,\"message\":\"edit.chord_inversion: tick 0 needs more than 1 voices with distinct pitches spanning less than an octave\"},\"ok\":false,\"version\":1}\n"
+    },
+    {
+      "recipe": "fw287-blocker-overlap-duplicate-recipe.json",
+      "exit": 64,
+      "stderr": "{\"error\":{\"code\":\"invalid_action\",\"index\":0,\"message\":\"midi_clip: overlaps clip \\\"Anchor Wire Sub\\\" (1832fd76-e1b9-4aac-aa64-0b2bea2eb00c)\"},\"ok\":false,\"version\":1}\n"
+    },
+    {
+      "recipe": "fw287-blocker-unknown-key-recipe.json",
+      "exit": 64,
+      "stderr": "{\"error\":{\"code\":\"invalid_action\",\"index\":0,\"message\":\"master: unknown field \\\"unexpected_key\\\"\"},\"ok\":false,\"version\":1}\n"
+    }
+  ],
+  "musicianGuideSummary": {
+    "incompleteChord": "Select the whole simultaneous chord, not one melodic note, before chord inversion.",
+    "overlapDuplicate": "Place copied clips at a free bar/tick; adjacent is allowed, overlap is not.",
+    "unknownKey": "Recipes are strict/all-or-nothing; remove unknown fields rather than hoping they are ignored."
+  },
+  "limitations": [
+    "Offline render/hash/peak/RMS evidence only; no acoustic listening, realtime CPU or hosted-performance claim.",
+    "The arrangement is a compact workflow cell, not a full release composition.",
+    "Matrix automation evidence is project-data validation; Studio/Rune lane display is not claimed.",
+    "No named macro support is claimed."
+  ],
+  "fileSha256": {
+    "fw277-editable-duplicate-recipe.json": "bca05db106a5dd188636d02bde926e3e171c2b63b9f85aba19ef7e34eb5218b3",
+    "fw277-foundation-cell-1-recipe.json": "908f37268230e67b3f54de3f6e3010c20c05d56aa3b70cd86facd5e93fb1a446",
+    "fw277-foundation-cell-2-recipe.json": "23b2e334b45102766151f30d963c2839fe768178b501ceeec41a29f9bfd902f9",
+    "fw277-foundation-cell-3-recipe.json": "4c2eb325b9a3d9d901cf80fba4ef661464fec5772ec79be125b72179daa9e63e",
+    "fw278-reusable-harmonic-cell-recipe.json": "9b15ccc4ff5c919220a46dfbd869c25b888c266f721701f800def90d479ee71a",
+    "fw279-rhythm-cell-recipe.json": "c5b2f043cef91d34a9ee3b66ddb8042f44885552c02eb0ff2fbdbf08b99e0cdd",
+    "fw280-pattern-variation-recipe.json": "ae25742034af5937d9f14a3ff2e7fc8440998c321a54fd833d9940e42df995aa",
+    "fw281-point-automation-recipe.json": "8c3579516abd9ea4168d370d40a1793ca444ff82c0a00405b0bca5b0f27a38f8",
+    "fw282-matrix-modulation-recipe.json": "88bded8dff3c69339cc4da5cfaf1aa3daa148ac94f4fab0b69562018cfc9d96f",
+    "fw283-sends-recipe.json": "f91aad7fc74cce30ed7296a4d55c9776a64fbce7d9e2da71f20da43535bc09d1",
+    "fw284-returns-recipe.json": "48fc4b245ae77d79f6a0cd6128ff6956faf679566f6dbdb5983776654edb9ff5",
+    "fw285-gain-staging-recipe.json": "98b67cd0d3adf3d629f9c072aeff6d29f1d937a49aba449e86f1257990d23a52",
+    "fw286-alternate-arrangement-recipe.json": "406108c74ff9285c77f1fb754dd1ce12f5b123b65f67a3826bc789e64578d3c2",
+    "fw287-blocker-incomplete-chord-recipe.json": "b177f7f3bd9869e8651b29f399d3ec1b16816a17e63a14b859e505f11beb8411",
+    "fw287-blocker-overlap-duplicate-recipe.json": "9221596b206a09e3b9af737e8ad58cbadb274c9cf565e76644591669d0fcbaef",
+    "fw287-blocker-unknown-key-recipe.json": "fd94b83a6d040597844231d65455cff0d680b903ba3aefa005009cf6fff8f989"
+  }
+}

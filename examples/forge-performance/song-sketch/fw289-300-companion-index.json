@@ -1,0 +1,211 @@
+{
+  "schema": 1,
+  "name": "FW289-300 companion duet index",
+  "grid": "D minor, 108 BPM, 4/4, Dm-Bb-F-C twice per 8-bar cell",
+  "lucasSheetStatus": "exact Lucas phrase sheet unavailable in this lane; provisional gaps used",
+  "provisionalLucasGaps": [
+    "bar1 beat1 ticks0..960",
+    "bar4 beats3-4",
+    "bar8 second half"
+  ],
+  "pairs": [
+    {
+      "order": 1,
+      "id": "low-end",
+      "label": "sub/electric pickup and response",
+      "voices": [
+        "Anchor Wire Sub",
+        "Copperline Electric Bass"
+      ],
+      "recipes": [
+        "fw289-low-end-foundation-recipe.json",
+        "fw289-low-end-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Anchor Wire Sub": "24..40",
+        "Copperline Electric Bass": "28..48"
+      },
+      "articulations": "long sub roots, short electric pickup syncopation",
+      "howToHear": "listen for sub pickup first, electric bass answer in mid register",
+      "noteCounts": {
+        "Anchor Wire Sub": 7,
+        "Copperline Electric Bass": 12
+      },
+      "writtenRanges": {
+        "Anchor Wire Sub": [
+          38,
+          48
+        ],
+        "Copperline Electric Bass": [
+          44,
+          53
+        ]
+      }
+    },
+    {
+      "order": 2,
+      "id": "pluck-articulated",
+      "label": "pluck and articulated answer",
+      "voices": [
+        "Prism Reed Pluck",
+        "Vector Reed Articulator"
+      ],
+      "recipes": [
+        "fw289-pluck-articulated-foundation-recipe.json",
+        "fw289-pluck-articulated-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Prism Reed Pluck": "55..79",
+        "Vector Reed Articulator": "48..72"
+      },
+      "articulations": "short plucks, accented articulated answers",
+      "howToHear": "listen for plucked question then articulated synth answer",
+      "noteCounts": {
+        "Prism Reed Pluck": 10,
+        "Vector Reed Articulator": 12
+      },
+      "writtenRanges": {
+        "Prism Reed Pluck": [
+          62,
+          77
+        ],
+        "Vector Reed Articulator": [
+          58,
+          67
+        ]
+      }
+    },
+    {
+      "order": 3,
+      "id": "pad-keys",
+      "label": "pad space and keys syncopation",
+      "voices": [
+        "Aerial Field Atmosphere",
+        "Copper Chorus Poly Keys"
+      ],
+      "recipes": [
+        "fw289-pad-keys-foundation-recipe.json",
+        "fw289-pad-keys-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Aerial Field Atmosphere": "45..72",
+        "Copper Chorus Poly Keys": "53..81"
+      },
+      "articulations": "sustained pad chords, syncopated two-note keys stabs",
+      "howToHear": "listen for pad space, then syncopated keys inside the space",
+      "noteCounts": {
+        "Aerial Field Atmosphere": 9,
+        "Copper Chorus Poly Keys": 32
+      },
+      "writtenRanges": {
+        "Aerial Field Atmosphere": [
+          50,
+          65
+        ],
+        "Copper Chorus Poly Keys": [
+          58,
+          77
+        ]
+      }
+    },
+    {
+      "order": 4,
+      "id": "leads",
+      "label": "lead A call and lead B counterline",
+      "voices": [
+        "Meridian Bright Lead",
+        "Smoked Glass Lead"
+      ],
+      "recipes": [
+        "fw289-leads-foundation-recipe.json",
+        "fw289-leads-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Meridian Bright Lead": "67..91",
+        "Smoked Glass Lead": "55..79"
+      },
+      "articulations": "legato calls, lower sustained counterline",
+      "howToHear": "listen for bright call and darker lower counterline",
+      "noteCounts": {
+        "Meridian Bright Lead": 11,
+        "Smoked Glass Lead": 10
+      },
+      "writtenRanges": {
+        "Meridian Bright Lead": [
+          69,
+          76
+        ],
+        "Smoked Glass Lead": [
+          62,
+          69
+        ]
+      }
+    },
+    {
+      "order": 5,
+      "id": "gate-transition",
+      "label": "gated texture and transition",
+      "voices": [
+        "Shuttered Choir Gate",
+        "A7 Horizon Transition"
+      ],
+      "recipes": [
+        "fw289-gate-transition-foundation-recipe.json",
+        "fw289-gate-transition-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Shuttered Choir Gate": "48..76",
+        "A7 Horizon Transition": "36..84"
+      },
+      "articulations": "short repeated gate pulses, rising transition tones",
+      "howToHear": "listen for rhythmic gate opening into transition lift",
+      "noteCounts": {
+        "Shuttered Choir Gate": 21,
+        "A7 Horizon Transition": 6
+      },
+      "writtenRanges": {
+        "Shuttered Choir Gate": [
+          50,
+          69
+        ],
+        "A7 Horizon Transition": [
+          57,
+          76
+        ]
+      }
+    },
+    {
+      "order": 6,
+      "id": "performance",
+      "label": "percussion and velocity performance",
+      "voices": [
+        "Bloom Grid Percussion",
+        "Velvet Response Performance"
+      ],
+      "recipes": [
+        "fw289-performance-foundation-recipe.json",
+        "fw289-performance-duet-recipe.json"
+      ],
+      "playableRanges": {
+        "Bloom Grid Percussion": "35..72 timbral",
+        "Velvet Response Performance": "48..84"
+      },
+      "articulations": "grid percussion, repeated-pitch velocity response",
+      "howToHear": "listen for percussion grid then velocity-generated melodic accents",
+      "noteCounts": {
+        "Bloom Grid Percussion": 37,
+        "Velvet Response Performance": 22
+      },
+      "writtenRanges": {
+        "Bloom Grid Percussion": [
+          36,
+          49
+        ],
+        "Velvet Response Performance": [
+          62,
+          72
+        ]
+      }
+    }
+  ]
+}

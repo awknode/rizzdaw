@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Meridian Bright Lead",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 30720,
+        "transpose": -12,
+        "velocity_delta": -8
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Smoked Glass Lead",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 30720,
+        "transpose": -12,
+        "velocity_delta": -8
+      }
+    }
+  ]
+}

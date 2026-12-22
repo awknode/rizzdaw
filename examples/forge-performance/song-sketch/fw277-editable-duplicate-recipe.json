@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Anchor Wire Sub",
+      "name": "Sub Reprise",
+      "at_bar": 9,
+      "copy_from": "Anchor Wire Sub"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Copper Chorus Poly Keys",
+      "name": "Keys Reprise",
+      "at_bar": 9,
+      "copy_from": "Copper Chorus Poly Keys"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Aerial Field Atmosphere",
+      "name": "Pad Reprise",
+      "at_bar": 9,
+      "copy_from": "Aerial Field Atmosphere"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Meridian Bright Lead",
+      "name": "Lead Reprise",
+      "at_bar": 9,
+      "copy_from": "Meridian Bright Lead"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bloom Grid Percussion",
+      "name": "Percussion Reprise",
+      "at_bar": 9,
+      "copy_from": "Bloom Grid Percussion"
+    },
+    {
+      "op": "midi_clip",
+      "track": "A7 Horizon Transition",
+      "name": "Transition Reprise",
+      "at_bar": 9,
+      "copy_from": "A7 Horizon Transition"
+    }
+  ]
+}

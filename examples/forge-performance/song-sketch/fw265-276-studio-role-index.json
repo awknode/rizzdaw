@@ -1,0 +1,485 @@
+{
+  "schema": 1,
+  "name": "FW265-276 Studio preset-selection role index",
+  "sounds": [
+    {
+      "order": 1,
+      "id": "sub",
+      "preset": "Anchor Wire Sub",
+      "patchFile": "performance-sounds/fw265-anchor-wire-sub.patch.json",
+      "musicalRole": "sub bass roots and fifths",
+      "pair": "low-end register/response",
+      "practicalRange": "24..40 practical; demo uses 26..38",
+      "demoBar": 1,
+      "headroomNote": "low-pass mono voice; leave space above 45",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc1.level",
+          "wireDepth": 0.57,
+          "signedDepth": 0.1399999999999999
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 2,
+      "id": "electric-bass",
+      "preset": "Copperline Electric Bass",
+      "patchFile": "performance-sounds/fw266-copperline-electric-bass.patch.json",
+      "musicalRole": "electric-style picked bass movement",
+      "pair": "low-end register/response",
+      "practicalRange": "28..48 practical; demo uses 31..46",
+      "demoBar": 2,
+      "headroomNote": "more midrange than sub; avoid doubling sub root loudly",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc1.level",
+          "wireDepth": 0.57,
+          "signedDepth": 0.1399999999999999
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 3,
+      "id": "pluck",
+      "preset": "Prism Reed Pluck",
+      "patchFile": "performance-sounds/fw267-prism-reed-pluck.patch.json",
+      "musicalRole": "short harmonic pluck arpeggios",
+      "pair": "harmonic attack/response",
+      "practicalRange": "55..79 practical; demo uses 58..77",
+      "demoBar": 3,
+      "headroomNote": "short decay leaves arrangement headroom",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.74,
+          "signedDepth": 0.48
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "wireDepth": 0.73,
+          "signedDepth": 0.45999999999999996
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 4,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.575,
+          "signedDepth": 0.1499999999999999
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 4,
+      "id": "articulated-synth",
+      "preset": "Vector Reed Articulator",
+      "patchFile": "performance-sounds/fw268-vector-reed-articulator.patch.json",
+      "musicalRole": "articulated synth stabs and syncopated answers",
+      "pair": "synth body/response",
+      "practicalRange": "48..72 practical; demo uses 50..72",
+      "demoBar": 4,
+      "headroomNote": "midrange presence; use shorter gates when layered",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.66,
+          "signedDepth": 0.32000000000000006
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        },
+        {
+          "slot": 3,
+          "source": "lfo1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.54,
+          "signedDepth": 0.08000000000000007
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 5,
+      "id": "atmospheric-pad",
+      "preset": "Aerial Field Atmosphere",
+      "patchFile": "performance-sounds/fw269-aerial-field-atmosphere.patch.json",
+      "musicalRole": "slow atmospheric harmony bed",
+      "pair": "synth body/response",
+      "practicalRange": "45..72 practical; demo uses 46..70",
+      "demoBar": 5,
+      "headroomNote": "wide unison bed; keep bass range clear",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "wireDepth": 0.59,
+          "signedDepth": 0.17999999999999994
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.61,
+          "signedDepth": 0.21999999999999997
+        },
+        {
+          "slot": 4,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 6,
+      "id": "poly-keys",
+      "preset": "Copper Chorus Poly Keys",
+      "patchFile": "performance-sounds/fw270-copper-chorus-poly-keys.patch.json",
+      "musicalRole": "polyphonic chord comping",
+      "pair": "harmonic attack/response",
+      "practicalRange": "53..81 practical; demo uses 53..79",
+      "demoBar": 6,
+      "headroomNote": "moderate attack; reserve upper register for leads",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.7,
+          "signedDepth": 0.3999999999999999
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "wireDepth": 0.65,
+          "signedDepth": 0.30000000000000004
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.56,
+          "signedDepth": 0.1200000000000001
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 7,
+      "id": "lead-bright",
+      "preset": "Meridian Bright Lead",
+      "patchFile": "performance-sounds/fw271-meridian-bright-lead.patch.json",
+      "musicalRole": "bright agile lead lines",
+      "pair": "lead contrast/response",
+      "practicalRange": "67..91 practical; demo uses 69..86",
+      "demoBar": 7,
+      "headroomNote": "bright top end; avoid sustained unison with keys",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.66,
+          "signedDepth": 0.32000000000000006
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        },
+        {
+          "slot": 3,
+          "source": "lfo1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.54,
+          "signedDepth": 0.08000000000000007
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 8,
+      "id": "lead-dark",
+      "preset": "Smoked Glass Lead",
+      "patchFile": "performance-sounds/fw272-smoked-glass-lead.patch.json",
+      "musicalRole": "dark legato lead answers",
+      "pair": "lead contrast/response",
+      "practicalRange": "55..79 practical; demo uses 57..77",
+      "demoBar": 8,
+      "headroomNote": "dark legato body; overlaps should stay controlled",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.6,
+          "signedDepth": 0.19999999999999996
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        },
+        {
+          "slot": 3,
+          "source": "lfo1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.54,
+          "signedDepth": 0.08000000000000007
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 9,
+      "id": "gated-texture",
+      "preset": "Shuttered Choir Gate",
+      "patchFile": "performance-sounds/fw273-shuttered-choir-gate.patch.json",
+      "musicalRole": "rhythmic gated texture pulses",
+      "pair": "texture motion/response",
+      "practicalRange": "48..76 practical; demo uses 50..74",
+      "demoBar": 9,
+      "headroomNote": "wide pulsed bed; use sparingly under leads",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "wireDepth": 0.59,
+          "signedDepth": 0.17999999999999994
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.61,
+          "signedDepth": 0.21999999999999997
+        },
+        {
+          "slot": 4,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 10,
+      "id": "transition",
+      "preset": "A7 Horizon Transition",
+      "patchFile": "performance-sounds/fw274-a7-horizon-transition.patch.json",
+      "musicalRole": "rising transition color and turnaround lift",
+      "pair": "texture motion/response",
+      "practicalRange": "36..84 practical as effect-like pitched rows; demo uses 45..81",
+      "demoBar": 10,
+      "headroomNote": "long release; automate or end before downbeat",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.62,
+          "signedDepth": 0.24
+        },
+        {
+          "slot": 2,
+          "source": "lfo2",
+          "dest": "osc1.pos",
+          "wireDepth": 0.59,
+          "signedDepth": 0.17999999999999994
+        },
+        {
+          "slot": 3,
+          "source": "env2",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.61,
+          "signedDepth": 0.21999999999999997
+        },
+        {
+          "slot": 4,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.55,
+          "signedDepth": 0.10000000000000009
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 11,
+      "id": "percussion",
+      "preset": "Bloom Grid Percussion",
+      "patchFile": "performance-sounds/fw275-bloom-grid-percussion.patch.json",
+      "musicalRole": "noise-grid percussion and modulation accents",
+      "pair": "performance response",
+      "practicalRange": "35..72 timbral rows; pitch is color rather than harmony",
+      "demoBar": 11,
+      "headroomNote": "band-pass noise can accumulate; keep overlapping rows sparse",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.68,
+          "signedDepth": 0.3600000000000001
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.6,
+          "signedDepth": 0.19999999999999996
+        },
+        {
+          "slot": 3,
+          "source": "env1",
+          "dest": "osc1.pos",
+          "wireDepth": 0.58,
+          "signedDepth": 0.15999999999999992
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    },
+    {
+      "order": 12,
+      "id": "velocity-performance",
+      "preset": "Velvet Response Performance",
+      "patchFile": "performance-sounds/fw276-velvet-response-performance.patch.json",
+      "musicalRole": "velocity-responsive performance keys/leads",
+      "pair": "performance response",
+      "practicalRange": "48..84 practical; demo uses 50..81",
+      "demoBar": 12,
+      "headroomNote": "velocity opens filter/osc2 strongly; reserve top velocities for accents",
+      "expressiveMappings": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.8,
+          "signedDepth": 0.6000000000000001
+        },
+        {
+          "slot": 2,
+          "source": "velocity",
+          "dest": "osc2.level",
+          "wireDepth": 0.76,
+          "signedDepth": 0.52
+        },
+        {
+          "slot": 3,
+          "source": "key",
+          "dest": "filter1.cutoff",
+          "wireDepth": 0.56,
+          "signedDepth": 0.1200000000000001
+        }
+      ],
+      "identityVariation": "small filter-cutoff and matrix-depth move in fw265-276-identity-variations-recipe.json",
+      "macroGap": "no named macro control exposed; use direct matrix lanes or document as unmapped"
+    }
+  ],
+  "registerResponsePairs": [
+    {
+      "pair": "low-end register/response",
+      "first": "Anchor Wire Sub",
+      "second": "Copperline Electric Bass"
+    },
+    {
+      "pair": "harmonic attack/response",
+      "first": "Prism Reed Pluck",
+      "second": "Copper Chorus Poly Keys"
+    },
+    {
+      "pair": "synth body/response",
+      "first": "Vector Reed Articulator",
+      "second": "Aerial Field Atmosphere"
+    },
+    {
+      "pair": "lead contrast/response",
+      "first": "Meridian Bright Lead",
+      "second": "Smoked Glass Lead"
+    },
+    {
+      "pair": "texture motion/response",
+      "first": "Shuttered Choir Gate",
+      "second": "A7 Horizon Transition"
+    },
+    {
+      "pair": "performance response",
+      "first": "Bloom Grid Percussion",
+      "second": "Velvet Response Performance"
+    }
+  ],
+  "macroBoundary": "No named macro objects exist in the exposed CLI patch format. Expressive mappings reported here are only true matrix routes/sources; anything requiring a single named performance macro is a mapping gap."
+}

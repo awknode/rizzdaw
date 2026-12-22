@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Meridian Bright Lead",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -8.0
+        },
+        {
+          "tick": 30720,
+          "value": 0.0
+        },
+        {
+          "tick": 61440,
+          "value": -4.0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Copper Chorus Poly Keys",
+      "lane": "pan",
+      "points": [
+        {
+          "tick": 0,
+          "value": -0.2
+        },
+        {
+          "tick": 30720,
+          "value": 0.2
+        },
+        {
+          "tick": 61440,
+          "value": -0.1
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Bloom Grid Percussion",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -5.0
+        },
+        {
+          "tick": 15360,
+          "value": 0.0
+        },
+        {
+          "tick": 61440,
+          "value": -2.0
+        }
+      ]
+    }
+  ]
+}

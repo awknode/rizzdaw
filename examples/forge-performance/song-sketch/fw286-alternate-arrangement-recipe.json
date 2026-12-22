@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Copper Chorus Poly Keys",
+      "clip": "Keys Reprise",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 3840,
+        "chord_inversion": -1,
+        "copy": false
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Meridian Bright Lead",
+      "clip": "Lead Reprise",
+      "edit": {
+        "from_tick": 15360,
+        "to_tick": 30720,
+        "transpose": -12,
+        "velocity_delta": -4
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Bloom Grid Percussion",
+      "clip": "Percussion Reprise",
+      "edit": {
+        "from_tick": 15360,
+        "to_tick": 30720,
+        "shift_ticks": 120,
+        "copy": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "schema_version": "forge_shared_grid_ensemble_p244_p255_v1",
+  "target_pin": "cc42fb66",
+  "shared_grid": {
+    "forge_commit": "0fa3bcd9c8dbb4219921ff2e3eb4535491d7a273",
+    "key": "D natural minor",
+    "tempo_bpm": 108,
+    "meter": "4/4",
+    "ppq": 960,
+    "ticks_per_bar": 3840,
+    "bars": 20,
+    "total_ticks": 76800,
+    "chord_cycle": ["Dm", "Bb", "F", "C"],
+    "turnaround": "A7",
+    "resolution": "Dm"
+  },
+  "sections": [
+    { "name": "intro", "bars": [1, 2], "ticks": [0, 7680], "harmony": "Dm pedal", "pluck_active": true, "bow_active": false, "grains_active": false },
+    { "name": "phrase_A", "bars": [3, 10], "ticks": [7680, 38400], "harmony": "Dm-Bb-F-C x2", "pluck_active": true, "bow_active": true, "grains_active": true },
+    { "name": "phrase_B", "bars": [11, 18], "ticks": [38400, 69120], "harmony": "Dm-Bb-F-C x2", "pluck_active": true, "bow_active": true, "grains_active": true },
+    { "name": "turnaround", "bars": [19, 19], "ticks": [69120, 72960], "harmony": "A7", "pluck_active": true, "bow_active": true, "grains_active": true },
+    { "name": "release_ending", "bars": [20, 20], "ticks": [72960, 76800], "harmony": "Dm resolution -> rest", "pluck_active": false, "bow_active": true, "grains_active": true }
+  ],
+  "bow_rest_contrast_policy": {
+    "host_gain": 0.25,
+    "host_release_ms": 80.0,
+    "active_level": 1.0,
+    "active_bow_pressure": 0.58,
+    "release_bow_pressure": 0.0,
+    "release_decay_sec": 0.14,
+    "reset_at_zero_gain_boundary": true
+  },
+  "voices": [
+    { "id": "pluck_call", "kind": "manifold/plucked-string", "role": "syncopated D-minor call ostinato", "host_gain": 0.35 },
+    { "id": "bow_response", "kind": "manifold/plucked-string", "role": "expressive bowed counter-line with 0.25 gain & 80ms release", "host_gain": 0.25 },
+    { "id": "symp_drone", "kind": "manifold/plucked-string", "role": "open D3 exciter-fed sympathetic bloom", "host_gain": 0.18 },
+    { "id": "grains_bridge", "kind": "manifold/granulator", "role": "original-derived granular bridge across section seams", "host_gain": 0.28 }
+  ],
+  "practical_improvements_p255": [
+    {
+      "priority": 1,
+      "area": "Granulator performance",
+      "recommendation": "Promote P59 Granulator hot-loop optimization (~1.84x speedup, bit-exact under default behavior) on next planned pin bump from cc42fb66."
+    },
+    {
+      "priority": 2,
+      "area": "Granulator beat-locked onset",
+      "recommendation": "Adopt GranulatorBehavior::immediate_first_grain option when host wants 0-frame cold onset without floor(sr / density_hz) pre-roll compensation."
+    },
+    {
+      "priority": 3,
+      "area": "Active-grain UI metadata",
+      "recommendation": "Optionally extend GrainSnapshot in a future pin with per-grain pan/pitch or source_generation if Studio renders per-grain stereo trails (current cc42fb66 3-field snapshot already suffices for position/age/envelope overlays)."
+    },
+    {
+      "priority": 4,
+      "area": "Strings body resonance",
+      "recommendation": "Keep PluckedString lean; pair exciter-fed sympathetic voices with external manifold/modal-bank or manifold/convolver for wooden body coloration."
+    }
+  ],
+  "fallbacks": ["mono_fold", "narrow_range", "lower_polyphony", "rest_first_variant"]
+}
