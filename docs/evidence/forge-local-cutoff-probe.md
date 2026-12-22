@@ -59,8 +59,11 @@ Require three passing regressions and one ignored timing test in the first
 command; require one selected timing test in the second. The regressions
 exercise cancellation, nonfinite via, sub-f32 key differences, base changes,
 both cutoff stages, different release/attack ramp histories and two live
-instruments across 560 irregular blocks with edits. Repeat the second command
-eight times with fresh processes and keep every output row.
+instruments across 560 irregular blocks with edits. Run the second command
+**eight times total**, each in a fresh process. Keep the exit status and full
+test summary for every command. Expect 12 timing rows per run (96 total);
+match `trial=LocalCutoff(` anywhere on the line because libtest can prefix
+the first row with the test name.
 
 `forge_live/control_probe.rs` alternates A/B and B/A every block. A is normal
 voice-local evaluation, B enables the memo; both call `render_live_block`.
@@ -92,3 +95,21 @@ pair direction, worse tails or misses, especially on Stock and Keyed; separate
 wall-time noise from thread CPU before inferring real-time headroom. This
 paired test build cannot establish device xruns, production speed or benefit
 on presets without local cutoff routes.
+
+## Validate and summarize the eight timing logs
+
+From the repository root, pass the eight complete, plain UTF-8 timing logs
+in run order (one invocation per file, no color or line prefixes). Keep the
+regression log separate. Example with Bash and Python 3, standard library only:
+
+```bash
+python3 -B tools/forge_perf/test_cutoff_report.py -v
+python3 -B tools/forge_perf/cutoff_report.py run-{1..8}.log
+```
+
+The CLI checks the selected test and passing libtest summary, all 12 unique
+rows per file, service-time consistency and duplicate runs. On error it exits
+nonzero without a partial report. The Markdown table pairs B with A **within
+each file** before taking the median and range; each `misses/longest` pair is
+listed as A→B in argument order. Ratios use the printed two-decimal timings.
+Check process exit statuses, build provenance and regression results separately.
