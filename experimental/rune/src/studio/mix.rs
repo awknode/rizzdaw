@@ -34,6 +34,8 @@ mod history;
 #[cfg(feature = "workspace-experimental")]
 #[path = "mix/navigator.rs"]
 mod navigator;
+#[path = "mix/sends.rs"]
+mod sends;
 
 const WORKSPACE: bool = cfg!(feature = "workspace-experimental");
 
@@ -131,7 +133,7 @@ pub struct State {
     routing_entry: Option<RoutingEntry>,
     expanded_sends: HashSet<TrackId>,
     folded_groups: HashSet<TrackId>,
-    send_pre_drafts: HashMap<(TrackId, usize), bool>,
+    sends: sends::State,
     duck_trigger_drafts: HashMap<TrackId, bool>,
     popup: Option<RoutingPopup>,
     cursor: Option<MixerStrip>,
@@ -147,6 +149,7 @@ struct Entry {
 
 struct RoutingEntry {
     target: RoutingTarget,
+    send: Option<sends::Binding>,
     edit: TextEdit,
     error: Option<EntryError>,
 }
@@ -654,6 +657,9 @@ impl RoutingTarget {
 }
 
 fn routing_strip(s: &Studio, track: TrackId) -> Option<RoutingStrip> {
+    if WORKSPACE {
+        return bank::Projection::for_view(s).route(track).cloned();
+    }
     s.song
         .ctl
         .mixer_strips()
@@ -710,13 +716,6 @@ fn apply_strip_action(s: &mut Studio, strip: &RoutingStrip, action: Action) -> b
     s.notice.is_empty()
 }
 
-fn apply_send(s: &mut Studio, track: TrackId, index: usize, value: Option<SendSlot>) -> bool {
-    let Some(strip) = routing_strip(s, track) else {
-        return false;
-    };
-    apply_strip_action(s, &strip, Action::Send { index, value })
-}
-
 fn commit_routing_control(s: &mut Studio, target: RoutingTarget, value: f32) {
     let track = match target {
         RoutingTarget::SendLevel { track, .. }
@@ -729,18 +728,7 @@ fn commit_routing_control(s: &mut Studio, target: RoutingTarget, value: f32) {
     };
     match target {
         RoutingTarget::SendLevel { index, .. } => {
-            let Some(mut slot) = strip.sends.get(index).copied() else {
-                return;
-            };
-            slot.db = value;
-            apply_strip_action(
-                s,
-                &strip,
-                Action::Send {
-                    index,
-                    value: Some(slot),
-                },
-            );
+            sends::apply(s, &strip, index, sends::Edit::Gain(value));
         }
         RoutingTarget::DuckAmount(_)
         | RoutingTarget::DuckAttack(_)
@@ -758,11 +746,20 @@ fn commit_routing_control(s: &mut Studio, target: RoutingTarget, value: f32) {
 }
 
 fn open_routing_entry(s: &mut Studio, target: RoutingTarget, seed: String, tx: &mut Tx) {
+    let send = if let RoutingTarget::SendLevel { track, index } = target {
+        let Some(strip) = routing_strip(s, track) else {
+            return;
+        };
+        Some(sends::Binding::capture(s, &strip, index))
+    } else {
+        None
+    };
     let mut edit = TextEdit::new(seed);
     edit.anchor = 0;
     edit.focus = edit.text.len();
     s.mix.routing_entry = Some(RoutingEntry {
         target,
+        send,
         edit,
         error: None,
     });
@@ -799,6 +796,28 @@ fn dispatch_routing_input(s: &mut Studio, target: RoutingTarget, input: Input, t
     if matches!(input, Input::Poll(_)) && !existing.as_ref().is_some_and(Control::active) {
         return;
     }
+    if let RoutingTarget::SendLevel { track, index } = target {
+        if existing.as_ref().is_some_and(Control::active) {
+            if !s
+                .mix
+                .sends
+                .gestures
+                .get(&target)
+                .is_some_and(|b| b.current(s))
+            {
+                s.mix.sends.gestures.remove(&target);
+                s.mix.routing_controls.borrow_mut().remove(&target);
+                s.notice = sends::STALE.into();
+                return;
+            }
+        } else {
+            let Some(strip) = routing_strip(s, track) else {
+                return;
+            };
+            let binding = sends::Binding::capture(s, &strip, index);
+            s.mix.sends.gestures.insert(target, binding);
+        }
+    }
     let mut control = match existing.filter(|control| control.active()) {
         Some(control) => control,
         None => {
@@ -810,6 +829,9 @@ fn dispatch_routing_input(s: &mut Studio, target: RoutingTarget, input: Input, t
     };
     let mut changes = Vec::new();
     control.input(input, |change| changes.push(change));
+    if !control.active() {
+        s.mix.sends.gestures.remove(&target);
+    }
     s.mix.routing_controls.borrow_mut().insert(target, control);
     for change in changes {
         handle_routing_change(s, target, change, tx);
@@ -900,6 +922,7 @@ fn dispatch_input(s: &mut Studio, target: Target, input: Input, tx: &mut Tx) {
 /// such as undo. Committing gestures have already cleared their active source,
 /// so this is a no-op for the edit they are in the middle of publishing.
 pub fn cancel_gestures(s: &mut Studio) {
+    s.mix.sends.gestures.clear();
     #[cfg(feature = "workspace-experimental")]
     s.mix.navigator.dismiss();
     let active: Vec<_> = s
@@ -942,6 +965,26 @@ pub fn cancel_gestures(s: &mut Studio) {
 
 /// Finish idle wheel bursts. Rune wakes this poll from the control adapter.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    if matches!(s.mix.popup, Some(RoutingPopup::Send { .. }))
+        && s.mix
+            .sends
+            .picker
+            .as_ref()
+            .is_none_or(|binding| !binding.current(s))
+    {
+        close_routing_popup(s, tx, true);
+    }
+    if s.mix
+        .routing_entry
+        .as_ref()
+        .and_then(|entry| entry.send.as_ref())
+        .is_some_and(|binding| !binding.current(s))
+    {
+        s.mix.routing_entry = None;
+        s.notice = sends::STALE.into();
+        tx.focus("mix-bank", false);
+        tx.instant();
+    }
     let now = tx.clock();
     let active: Vec<_> = s
         .mix
@@ -1029,6 +1072,15 @@ fn submit_routing_entry(s: &mut Studio, target: RoutingTarget, tx: &mut Tx) {
     };
     if entry.target != target {
         s.mix.routing_entry = Some(entry);
+        return;
+    }
+    if entry
+        .send
+        .as_ref()
+        .is_some_and(|binding| !binding.current(s))
+    {
+        s.notice = sends::STALE.into();
+        tx.focus("mix-bank", false);
         return;
     }
     let Some(mut control) = input_routing_control(s, target) else {
@@ -2158,6 +2210,7 @@ fn open_routing_popup(s: &mut Studio, popup: RoutingPopup, tx: &mut Tx) {
 
 fn close_routing_popup(s: &mut Studio, tx: &mut Tx, restore_focus: bool) {
     s.mix.popup.take();
+    s.mix.sends.picker = None;
     if restore_focus {
         tx.focus("mix-bank", false);
     }
@@ -2199,7 +2252,9 @@ fn route_text_button(
     t.interactive(face).press_on_return()
 }
 
-fn send_add_button(track: TrackId, index: usize, width: f32, height: f32, t: Tokens) -> El {
+fn send_add_button(strip: &RoutingStrip, index: usize, width: f32, height: f32, t: Tokens) -> El {
+    let track = strip.track;
+    let revision = strip.revision;
     route_text_button(
         send_target_key(track, index),
         format!("Add send {}", index + 1),
@@ -2210,7 +2265,9 @@ fn send_add_button(track: TrackId, index: usize, width: f32, height: f32, t: Tok
         t,
     )
     .on_press(move |s: &mut Studio, tx: &mut Tx| {
-        open_routing_popup(s, RoutingPopup::Send { track, index }, tx);
+        if let Some(strip) = routing_strip(s, track).filter(|strip| strip.revision == revision) {
+            sends::open(s, &strip, index, tx);
+        }
     })
 }
 
@@ -2264,6 +2321,7 @@ fn send_level_control(
     t: Tokens,
 ) -> El {
     let track = strip.track;
+    let revision = strip.revision;
     let target = RoutingTarget::SendLevel { track, index };
     let Some(slot) = strip.sends.get(index).copied() else {
         return el().size(width, height);
@@ -2306,6 +2364,11 @@ fn send_level_control(
             label,
             Studio,
             move |s: &mut Studio, input: Input, tx: &mut Tx| {
+                if s.song.ctl.document_revision() != revision {
+                    s.mix.sends.gestures.remove(&target);
+                    s.mix.routing_controls.borrow_mut().remove(&target);
+                    return;
+                }
                 dispatch_routing_input(s, target, input, tx)
             },
             "mix-bank"
@@ -2330,11 +2393,13 @@ fn send_row(
     let Some(slot) = strip.sends.get(index).copied() else {
         return el().size(width, ROUTE_ROW_H);
     };
-    let destination = track_label(&strip.destinations, slot.target).unwrap_or("Missing");
-    let missing = destination == "Missing";
+    let destination = track_label(&strip.destinations, slot.target);
+    let missing = destination.is_none();
+    let destination = destination.unwrap_or("Missing");
     let target_width = (width - level_width - ROUTE_GAP).max(24.0);
+    let revision = strip.revision;
     let name = if slot.pre {
-        format!("P · {destination}")
+        format!("Pre · {destination}")
     } else {
         destination.to_owned()
     };
@@ -2375,13 +2440,24 @@ fn send_row(
                 .color(if missing { t.warning } else { t.text })
                 .absolute(4.0, 1.0),
         );
-    el().size(width, ROUTE_ROW_H)
+    el().key(format!("wui-send-{track}-row-{}", slot.target))
+        .role("group")
+        .label(format!(
+            "Send to {destination} · {} · {:+.2} dB",
+            if slot.pre { "Pre-fader" } else { "Post-fader" },
+            slot.db
+        ))
+        .size(width, ROUTE_ROW_H)
         .child(
             roving_item(
                 s,
                 t.interactive_roving(face)
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        open_routing_popup(s, RoutingPopup::Send { track, index }, tx);
+                        if let Some(strip) = routing_strip(s, track).filter(|strip| {
+                            strip.revision == revision && strip.sends.get(index) == Some(&slot)
+                        }) {
+                            sends::open(s, &strip, index, tx);
+                        }
                     }),
                 MixerControlRow::Send(index),
                 MixerControlItem::SendTarget { track, index },
@@ -2426,7 +2502,7 @@ fn send_control_row(
                 .child(
                     roving_item(
                         s,
-                        send_add_button(strip.track, add_index, half, ROUTE_ROW_H, t),
+                        send_add_button(strip, add_index, half, ROUTE_ROW_H, t),
                         MixerControlRow::SendControl,
                         MixerControlItem::SendAdd {
                             track: strip.track,
@@ -2461,7 +2537,7 @@ fn send_control_row(
     if can_add {
         return roving_item(
             s,
-            send_add_button(strip.track, add_index, width, ROUTE_ROW_H, t),
+            send_add_button(strip, add_index, width, ROUTE_ROW_H, t),
             MixerControlRow::SendControl,
             MixerControlItem::SendAdd {
                 track: strip.track,
@@ -2582,7 +2658,11 @@ fn routing_section(
                 .size(width, scroll_h)
                 .scroll(ScrollSpec::default())
                 .scroll_edge_fade(5.0)
-                .child(content)
+                .child(
+                    el().key(format!("wui-send-{}", strip.track))
+                        .size(width, layout.content_height)
+                        .child(content),
+                )
                 .absolute(0.0, 0.0),
         );
     } else if WORKSPACE && scroll_h >= ROUTE_ROW_H {
@@ -2633,68 +2713,6 @@ fn popup_frame(width: f32, height: f32, anchor: String, label: String, t: Tokens
         .anchored_margin(6.0)
 }
 
-fn choose_send_destination(
-    s: &mut Studio,
-    track: TrackId,
-    index: usize,
-    target: TrackId,
-    tx: &mut Tx,
-) {
-    if let Some(strip) = routing_strip(s, track) {
-        let old = strip.sends.get(index).copied();
-        let mut slot = old.unwrap_or(SendSlot {
-            target,
-            db: -12.0,
-            pre: false,
-        });
-        slot.target = target;
-        if old.is_none() {
-            slot.pre = s
-                .mix
-                .send_pre_drafts
-                .remove(&(track, index))
-                .unwrap_or(false);
-        }
-        apply_strip_action(
-            s,
-            &strip,
-            Action::Send {
-                index,
-                value: Some(slot),
-            },
-        );
-    }
-    s.mix.popup = None;
-    tx.focus("mix-bank", false);
-    tx.instant();
-}
-
-fn set_send_pre(s: &mut Studio, track: TrackId, index: usize, pre: bool, tx: &mut Tx) {
-    if let Some(strip) = routing_strip(s, track) {
-        if let Some(mut slot) = strip.sends.get(index).copied() {
-            slot.pre = pre;
-            apply_strip_action(
-                s,
-                &strip,
-                Action::Send {
-                    index,
-                    value: Some(slot),
-                },
-            );
-        } else {
-            s.mix.send_pre_drafts.insert((track, index), pre);
-            tx.instant();
-        }
-    }
-}
-
-fn disconnect_send(s: &mut Studio, track: TrackId, index: usize, tx: &mut Tx) {
-    apply_send(s, track, index, None);
-    s.mix.popup = None;
-    tx.focus("mix-bank", false);
-    tx.instant();
-}
-
 fn popup_row_scroll(
     key: String,
     width: f32,
@@ -2711,18 +2729,10 @@ fn popup_row_scroll(
 
 fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
     let track = strip.track;
+    let address = sends::Address::new(strip, index);
     let old = strip.sends.get(index).copied();
-    let selected_pre = old.map_or_else(
-        || {
-            s.mix
-                .send_pre_drafts
-                .get(&(track, index))
-                .copied()
-                .unwrap_or(false)
-        },
-        |slot| slot.pre,
-    );
-    let width = 236.0;
+    let selected_pre = old.map_or(s.mix.sends.draft_pre, |slot| slot.pre);
+    let width = 272.0;
     let inner = width - 20.0;
     let choices: Vec<_> = strip
         .destinations
@@ -2730,7 +2740,7 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
         .filter(|(target, _)| strip.permits_send(index, *target))
         .map(|(target, name)| (*target, name.clone()))
         .collect();
-    let row_h = 20.0;
+    let row_h = 24.0;
     let row_step = row_h + 1.0;
     let list_content_h = if choices.is_empty() {
         row_h
@@ -2738,10 +2748,17 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
         choices.len() as f32 * row_step - 1.0
     };
     let list_h = list_content_h.min(104.0);
-    let disconnect_h = if old.is_some() { 28.0 } else { 0.0 };
-    let list_y = 60.0;
+    let disconnect_h = if old.is_some() { 32.0 } else { 0.0 };
+    let list_y = if old.is_some() { 111.0 } else { 80.0 };
     let height = list_y + list_h + disconnect_h + 9.0;
     let own = track_label(&strip.sources, strip.track).unwrap_or("Channel");
+    let heading = match old {
+        Some(slot) => format!(
+            "{own}  →  {}",
+            track_label(&strip.destinations, slot.target).unwrap_or("Missing destination")
+        ),
+        None => format!("Add send {} · {own}", index + 1),
+    };
     let mut popup = popup_frame(
         width,
         height,
@@ -2750,22 +2767,28 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
         t,
     )
     .child(
-        text(format!("Send {} · {own}", index + 1))
-            .font(MICRO)
-            .color(t.secondary)
+        text(heading.clone())
+            .font(LABEL)
+            .w(inner)
+            .truncate_fade()
+            .help_when_truncated(heading)
+            .color(t.text)
             .absolute(10.0, 9.0)
             .a11y_hidden(),
     )
     .child(
-        text("Tap")
+        text("DESTINATION")
             .font(MICRO)
             .color(t.secondary)
-            .absolute(10.0, 28.0)
+            .absolute(10.0, list_y - 16.0)
             .a11y_hidden(),
     );
 
     let tap_w = (inner - 4.0) / 2.0;
-    for (pre, label, x) in [(false, "Post", 10.0), (true, "Pre", 10.0 + tap_w + 4.0)] {
+    for (pre, label, x) in [
+        (false, "Post-fader", 10.0),
+        (true, "Pre-fader", 10.0 + tap_w + 4.0),
+    ] {
         popup = popup.child(
             route_text_button(
                 format!(
@@ -2773,10 +2796,10 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
                     if pre { "pre" } else { "post" },
                     track
                 ),
-                format!("Use {label} fader tap for send {}", index + 1),
+                format!("Use {label} tap for send {}", index + 1),
                 label,
                 selected_pre == pre,
-                [tap_w, 20.0],
+                [tap_w, 24.0],
                 if pre {
                     "Send before the channel fader and mute.".into()
                 } else {
@@ -2784,14 +2807,19 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
                 },
                 t,
             )
-            .on_press(move |s: &mut Studio, tx: &mut Tx| set_send_pre(s, track, index, pre, tx))
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                sends::picker_edit(s, address, sends::Edit::Tap(pre), tx)
+            })
             .absolute(x, 31.0),
         );
     }
 
+    if let Some(slot) = old {
+        popup = popup.child(sends::gain_row(strip, address, slot, inner, t).absolute(10., 60.));
+    }
     if choices.is_empty() {
         popup = popup.child(
-            text("No return buses yet")
+            text("No available buses · add a return")
                 .font(CAPTION)
                 .color(t.secondary)
                 .absolute(10.0, list_y + 3.0),
@@ -2813,7 +2841,7 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
                     t,
                 )
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    choose_send_destination(s, track, index, target, tx)
+                    sends::picker_edit(s, address, sends::Edit::Destination(target), tx)
                 })
                 .absolute(0.0, y),
             );
@@ -2835,13 +2863,15 @@ fn send_popup(s: &Studio, strip: &RoutingStrip, index: usize, t: Tokens) -> El {
             route_text_button(
                 format!("mix-send-disconnect-{track}-{index}"),
                 format!("Disconnect send {}", index + 1),
-                "Disconnect",
+                "Remove send",
                 false,
-                [inner, 21.0],
+                [inner, 25.0],
                 "Remove this send. Following sends move up one row.".into(),
                 t,
             )
-            .on_press(move |s: &mut Studio, tx: &mut Tx| disconnect_send(s, track, index, tx))
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                sends::picker_edit(s, address, sends::Edit::Remove, tx)
+            })
             .absolute(10.0, list_y + list_h + 5.0),
         );
     }
@@ -3188,7 +3218,17 @@ fn routing_overlay(s: &Studio, w: f32, h: f32, t: Tokens, strips: &[RoutingStrip
     };
     let popup_el = match popup {
         RoutingPopup::Send { track, index } => {
-            let Some(strip) = strips.iter().find(|strip| strip.track == track) else {
+            let Some(strip) = strips
+                .iter()
+                .find(|strip| strip.track == track)
+                .filter(|strip| {
+                    s.mix
+                        .sends
+                        .picker
+                        .as_ref()
+                        .is_some_and(|binding| binding.matches(s, strip, index))
+                })
+            else {
                 return el();
             };
             send_popup(s, strip, index, t)
@@ -3980,7 +4020,9 @@ fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, stri
         }
         MixerControlItem::SendTarget { track, index }
         | MixerControlItem::SendAdd { track, index } => {
-            open_routing_popup(s, RoutingPopup::Send { track, index }, tx);
+            if let Some(strip) = routing_strip(s, track) {
+                sends::open(s, &strip, index, tx);
+            }
         }
         MixerControlItem::SendLevel { target } => {
             dispatch_routing_input(s, target, Input::Enter, tx);
@@ -5789,6 +5831,140 @@ mod tests {
         assert!(rt.state.mix.popup.is_none());
         let patch = v2::Patch::read(rt.state.song.doc().track(source).unwrap()).unwrap();
         assert!(patch.sends.is_empty());
+        Ok(())
+    }
+
+    #[cfg(feature = "workspace-experimental")]
+    #[test]
+    fn mounted_send_strip_edits_undo_redo_and_reopen() -> anyhow::Result<()> {
+        let (mut rt, source, returns) = routing_runtime(1)?;
+        let destination = returns[1];
+        let gain = format!("wui-send-{source}-gain-{destination}");
+        let picker = send_target_key(source, 0);
+        let before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.frame(0.);
+        for button in [
+            picker.clone(),
+            format!("mix-send-choice-{source}-0-{destination}"),
+            picker.clone(),
+            format!("mix-send-tap-pre-{source}"),
+            format!("{gain}-up"),
+            gain,
+        ] {
+            assert!(rt.find(&button).is_some(), "missing {button}");
+            rt.click(&button);
+            rt.frame(0.016);
+        }
+        let read = |s: &Studio| {
+            v2::Patch::read(s.song.doc().track(source).unwrap())
+                .unwrap()
+                .sends
+        };
+        assert_eq!(read(&rt.state)[0].db, -11.5);
+        assert!(rt.state.mix.routing_entry.is_some());
+        rt.paste("+3.25 dB");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        let expected = v2::Send {
+            target: destination,
+            tap: v2::Tap::PreFader,
+            db: 3.25,
+        };
+        assert_eq!(read(&rt.state), [expected]);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 4);
+        rt.click(&picker);
+        rt.frame(0.016);
+        rt.click(&format!("mix-send-disconnect-{source}-0"));
+        rt.frame(0.016);
+        assert!(read(&rt.state).is_empty());
+        assert_eq!(rt.state.mix.sends.ui.gesture_seq, 4);
+        assert!(rt.state.song.ctl.undo()?);
+        rt.frame(0.016);
+        assert_eq!(read(&rt.state), [expected]);
+        assert!(
+            rt.find(&format!("wui-send-{source}-row-{destination}"))
+                .is_some()
+        );
+        assert!(rt.state.song.ctl.redo()?);
+        rt.frame(0.016);
+        assert!(read(&rt.state).is_empty());
+        assert!(rt.state.song.ctl.undo()?);
+        let path =
+            std::env::temp_dir().join(format!("mixer-sends-{}.rizz", rizz_core::ProjectId::new()));
+        rt.state.song.ctl.save_as(&path)?;
+        drop(rt);
+        let song = crate::score::Score::load(&path, true)?;
+        let mut reopened = Runtime::new(
+            Studio::new(song),
+            test_view,
+            (1100., 430.),
+            Env::new(true, 1.),
+        );
+        reopened.frame(0.);
+        assert_eq!(read(&reopened.state), [expected]);
+        reopened.click(&picker);
+        reopened.frame(0.016);
+        assert!(
+            reopened
+                .find(&format!("wui-send-{source}-gain-{destination}"))
+                .is_some()
+        );
+        drop(reopened);
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn held_send_removal_cannot_follow_a_shifted_row() -> anyhow::Result<()> {
+        let (mut rt, source, returns) = routing_runtime(2)?;
+        rt.frame(0.);
+        rt.click(&send_target_key(source, 0));
+        rt.frame(0.016);
+        let (x, y) = rt.find(&format!("mix-send-disconnect-{source}-0")).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        let strip = routing_strip(&rt.state, source).unwrap();
+        let remove = strip
+            .intent(Action::Send {
+                index: 0,
+                value: None,
+            })
+            .unwrap();
+        rt.state.song.ctl.apply_mixer_intent(remove)?;
+        let changed = rt.state.song.doc().clone();
+        rt.frame(0.016);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&changed, rt.state.song.doc()));
+        let strip = routing_strip(&rt.state, source).unwrap();
+        assert_eq!(strip.sends.len(), 1);
+        assert_eq!(strip.sends[0].target, returns[1]);
+        Ok(())
+    }
+
+    #[test]
+    fn send_entry_rejects_an_undo_returning_to_the_same_snapshot() -> anyhow::Result<()> {
+        let (mut rt, source, _) = routing_runtime(1)?;
+        rt.frame(0.);
+        let target = RoutingTarget::SendLevel {
+            track: source,
+            index: 0,
+        };
+        rt.click(&target.control_key());
+        key(&mut rt, Key::Enter);
+        rt.paste("-3.5 dB");
+        rt.frame(0.016);
+        let before = rt.state.song.doc().clone();
+        rt.state
+            .song
+            .ctl
+            .set_mute(source, !before.track(source).unwrap().mute())?;
+        assert!(rt.state.song.ctl.undo()?);
+        key(&mut rt, Key::Enter);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.notice, sends::STALE);
+        assert!(rt.state.song.ctl.redo()?);
         Ok(())
     }
 
