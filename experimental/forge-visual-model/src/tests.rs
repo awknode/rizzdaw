@@ -6823,3 +6823,40 @@ fn twin_tunnels_matrix_depth_edit_is_exact_and_readout_mismatch_is_explicit() {
         "-0.350"
     );
 }
+
+#[test]
+fn interrupted_note_off_release_tail_becomes_silent() {
+    let raw = include_str!("../expressive-patches/slow-horizon-pad.patch.json");
+    let patch = rizz_engine::forge_patch::RecipeBanks::default()
+        .bind(raw)
+        .unwrap();
+    let note = rizz_engine::forge_node::CompiledNote {
+        start: 0,
+        off: 24_000,
+        note_tick: 0,
+        lane: 0,
+        key: 57,
+        velocity: 104,
+    };
+    let map =
+        rizz_core::ConstantTempoMap::new(rizz_core::TempoBpm::new(120.0).unwrap(), 48_000).unwrap();
+    let mut node = rizz_engine::forge_node::ForgeNode::prepare(map, patch, &[note]).unwrap();
+    let frames = 5 * 48_000;
+    let positions: Vec<i64> = (0..frames as i64).collect();
+    let mut left = vec![0.0f32; frames];
+    let mut right = vec![0.0f32; frames];
+    node.render(&positions, &mut left, &mut right);
+    assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+    assert!(
+        left[..48_000]
+            .iter()
+            .chain(&right[..48_000])
+            .any(|x| x.abs() > 0.001)
+    );
+    assert!(
+        left[4 * 48_000..]
+            .iter()
+            .chain(&right[4 * 48_000..])
+            .all(|x| *x == 0.0)
+    );
+}

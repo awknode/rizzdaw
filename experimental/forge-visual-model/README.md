@@ -1721,3 +1721,14 @@ depth−0.35. Finding: continuous-vs-stepped distinction is correct, but canonic
 matrix depth text `-0.350` lacks signed-percent presentation (`-35.0%`), a
 musician-visible scale mismatch. Minimal claimed fix is presentation-only signed
 percent formatting for matrix depth, with no wire/DSP/automation-ID change.
+
+## FW83–92 fallback evidence
+
+`cargo run --locked --release --example fw83_92_fallbacks` folds one stereo
+render of `Northbound Circuit` to mono with `(left+right)*0.5` duplicated to
+both channels and verifies finite bounded output. It also renders a `Slow
+Horizon Pad` key57/velocity104 note whose note-off interrupts the held sound at
+0.5s; measured release peaks decay to exact zero from second4 through second20.
+This is offline numeric fallback evidence only: the mono fold is a downmix
+check, not a patch-mode rewrite, and the interrupted note-off is not a host
+panic/all-notes-off lifecycle claim.
