@@ -49,6 +49,8 @@ mod playable_journey;
 pub(crate) mod precision;
 #[path = "forge/viz.rs"]
 mod viz;
+#[cfg(feature = "workspace-experimental")]
+pub(crate) use viz::oscillator;
 #[path = "forge/vsection.rs"]
 mod vsection;
 use editor::edit;
@@ -72,6 +74,8 @@ pub struct State {
     editor: Option<editor::Editor>,
     #[cfg(feature = "workspace-experimental")]
     precision: precision::State,
+    #[cfg(feature = "workspace-experimental")]
+    oscillator: oscillator::State,
     controls: controls::State,
     dock_cursor: Option<String>,
     cutoff_draft: Option<(TrackId, f32)>,
@@ -94,6 +98,8 @@ impl Default for State {
             editor: None,
             #[cfg(feature = "workspace-experimental")]
             precision: Default::default(),
+            #[cfg(feature = "workspace-experimental")]
+            oscillator: Default::default(),
             controls: Default::default(),
             dock_cursor: None,
             cutoff_draft: None,

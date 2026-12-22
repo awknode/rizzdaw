@@ -1138,6 +1138,12 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     tour::dismiss(s);
                     return true;
                 }
+                #[cfg(feature = "workspace-experimental")]
+                if workspace::mounted(s, workspace::Panel::Precision)
+                    && forge::precision::escape(s, tx)
+                {
+                    return true;
+                }
                 if notes::dismiss_entry(s, tx) {
                     return true;
                 }
@@ -1627,6 +1633,8 @@ fn main() -> anyhow::Result<()> {
             ("compose-grains", workspace::capture_grains),
             #[cfg(feature = "workspace-experimental")]
             ("compose-precision", workspace::capture_precision),
+            #[cfg(feature = "workspace-experimental")]
+            ("compose-oscillator", workspace::capture_oscillator),
             #[cfg(feature = "workspace-experimental")]
             ("compose-split", workspace::capture_split),
             #[cfg(all(feature = "workspace-experimental", feature = "manifold-experimental"))]

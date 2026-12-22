@@ -23,6 +23,7 @@ pub enum Panel {
     #[cfg(feature = "manifold-experimental")]
     Strings,
     Routing,
+    Oscillator,
     Forge,
 }
 
@@ -38,6 +39,7 @@ impl Panel {
         #[cfg(feature = "manifold-experimental")]
         Self::Strings,
         Self::Routing,
+        Self::Oscillator,
     ];
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -66,6 +68,7 @@ impl Panel {
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => "strings",
             Self::Routing => "routing",
+            Self::Oscillator => "oscillator",
             Self::Forge => "forge",
         }
     }
@@ -83,6 +86,7 @@ impl Panel {
             #[cfg(feature = "manifold-experimental")]
             Self::Strings => 8,
             Self::Routing => 9,
+            Self::Oscillator => 10,
         })
     }
 }
@@ -361,7 +365,7 @@ impl Compose {
         {
             let mut root = model.main().clone();
             let mut changed = false;
-            for panel in [Panel::Routing] {
+            for panel in [Panel::Routing, Panel::Oscillator] {
                 if old.panel_rect(panel.id()).is_none() {
                     if !append(&mut root, panel.id()) {
                         return false;

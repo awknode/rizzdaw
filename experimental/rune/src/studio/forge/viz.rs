@@ -4,6 +4,10 @@
 
 use std::thread::JoinHandle;
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "oscillator.rs"]
+pub(crate) mod oscillator;
+
 use super::super::Studio;
 
 use rizz_dsp::forge::recipes;

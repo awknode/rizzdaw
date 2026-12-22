@@ -28,6 +28,7 @@ impl Panel {
             Self::Strings => (760., 340.),
             Self::Forge => (516., 244.),
             Self::Routing => (570. * u, 318. * u),
+            Self::Oscillator => (510., 250.),
         }
     }
 
@@ -46,6 +47,7 @@ impl Panel {
             Self::Strings => crate::native_part::workspace_view(s, cx, width, height),
             Self::Forge => forge::view(s, width, height),
             Self::Routing => crate::routing::view(s, p, width, height),
+            Self::Oscillator => forge::oscillator::view(s, cx, width, height),
         };
         // Protect the grid and fixed tool rows at high UI zoom.
         let body = body.min_w(width).min_h(height);
@@ -85,6 +87,7 @@ impl Default for State {
                 #[cfg(feature = "manifold-experimental")]
                 ui::Tab::new(Panel::Strings.key(), "Strings"),
                 ui::Tab::new(Panel::Routing.key(), "Mix Map"),
+                ui::Tab::new(Panel::Oscillator.key(), "OSC"),
             ],
             active: Some(Panel::Notes.key().into()),
             menus: vec![ui::Menu {
@@ -216,6 +219,9 @@ pub fn sync(s: &mut Studio, tx: &mut Tx) -> bool {
     if mounted(s, Panel::Precision) {
         changed |= forge::precision::sync(s);
     }
+    if mounted(s, Panel::Oscillator) {
+        changed |= forge::oscillator::sync(s, tx);
+    }
     if mounted(s, Panel::Grains) && !s.workspace.grains_loaded {
         load_grains(s);
         changed = true;
@@ -254,6 +260,12 @@ pub fn capture_grains(s: &mut Studio) {
 pub fn capture_precision(s: &mut Studio) {
     capture(s);
     show(s, Panel::Precision, false);
+}
+
+pub fn capture_oscillator(s: &mut Studio) {
+    capture(s);
+    show(s, Panel::Oscillator, false);
+    forge::oscillator::prepare_capture(s);
 }
 
 #[cfg(feature = "manifold-experimental")]
@@ -330,6 +342,7 @@ pub fn menu_open(s: &Studio) -> bool {
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
     forge::precision::interrupt(s);
+    forge::oscillator::interrupt(s);
     crate::eq_panel::interrupt(s);
     ui::cloud::CloudHost::cloud_ui_mut(s).drag = None;
     s.workspace.chrome.open_menu = None;
@@ -412,6 +425,9 @@ fn show(s: &mut Studio, panel: Panel, maximize: bool) {
     }
     if panel == Panel::Precision {
         forge::precision::reveal(s);
+    }
+    if panel == Panel::Oscillator {
+        forge::oscillator::reveal(s);
     }
     #[cfg(feature = "manifold-experimental")]
     match panel {
