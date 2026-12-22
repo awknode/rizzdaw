@@ -6,6 +6,102 @@ use rizz_workspace_model::{
 };
 use rune::{Cx, El, Phase, ScrollSpec, Tx, col, el, row};
 
+#[derive(Clone, Copy)]
+pub(super) struct Move {
+    source: super::Panel,
+    revision: u64,
+    geometry: [f32; 4],
+    preview: Option<(DropTarget, rizz_workspace_model::Rect)>,
+}
+
+// Only the grip captures. The layout is unchanged until release so the
+// pointer remains in one client coordinate system throughout the gesture.
+pub(super) fn grip(s: &Studio, p: &Palette, w: f32, h: f32, header: f32) -> El {
+    let x = w - 296. * p.scale;
+    let y = (header - 28. * p.scale) * 0.5;
+    let geometry = [w, h, x, y - header];
+    let source = s.workspace.lower.left();
+    let revision = s.workspace.lower.current().revision();
+    el().key("compose-grip")
+        .size(26. * p.scale, 28. * p.scale)
+        .absolute(x, y)
+        .label("Drag selected tab to a pane")
+        .help("Drag to split or stack. For keyboard placement, choose Move tab.")
+        .fill(p.grid)
+        .hover_fill(p.accent.alpha(0.35))
+        .radius(4.)
+        .center()
+        .child(
+            col()
+                .gap(3.)
+                .child(el().size(12., 2.).fill(p.ink))
+                .child(el().size(12., 2.).fill(p.ink))
+                .child(el().size(12., 2.).fill(p.ink)),
+        )
+        .disabled(s.automation.active())
+        .on_drag(move |s: &mut Studio, d, tx| {
+            if d.phase == Phase::Down && active(s) && !s.workspace.docking && can_leave(s) {
+                s.workspace.dragging = Some(Move {
+                    source,
+                    revision,
+                    geometry,
+                    preview: None,
+                });
+            }
+            let Some(mut drag) = s.workspace.dragging.take() else {
+                return;
+            };
+            if d.cancelled()
+                || !active(s)
+                || s.automation.active()
+                || drag.geometry != geometry
+                || drag.source != s.workspace.lower.left()
+                || drag.revision != s.workspace.lower.current().revision()
+            {
+                return;
+            }
+            drag.preview = s
+                .workspace
+                .lower
+                .preview_drop([w, h], [x + d.x, y - header + d.y]);
+            if d.phase == Phase::Up {
+                if let Some((target, _)) = drag.preview
+                    && s.workspace.lower.dock(target)
+                {
+                    show(s, drag.source, false);
+                    tx.focus(format!("wui-tab-{}", drag.source.key()), true);
+                }
+            } else {
+                s.workspace.dragging = Some(drag);
+            }
+            tx.instant();
+        })
+}
+
+fn snap(p: &Palette, target: DropTarget, r: rizz_workspace_model::Rect) -> El {
+    use crate::workspace_ui::panel_drop::DropZone;
+    let zone = match target.kind {
+        DropZoneKind::Center => DropZone::Center,
+        DropZoneKind::Edge(DropEdge::Left) => DropZone::Left,
+        DropZoneKind::Edge(DropEdge::Right) => DropZone::Right,
+        DropZoneKind::Edge(DropEdge::Top) => DropZone::Top,
+        DropZoneKind::Edge(DropEdge::Bottom) => DropZone::Bottom,
+    };
+    el().key("compose-snap")
+        .absolute(r.x() as f32, r.y() as f32)
+        .size(r.width() as f32, r.height() as f32)
+        .fill(p.accent.alpha(0.19))
+        .border(2., p.accent)
+        .center()
+        .child(
+            el().size(144. * p.scale, 30. * p.scale)
+                .fill(p.panel)
+                .radius(5.)
+                .center()
+                .child(p.label(zone.label(), 13., 650., p.accent)),
+        )
+}
+
 pub(super) fn toolbar_width(w: f32, u: f32, solo: bool) -> f32 {
     if solo {
         128. * u
@@ -244,6 +340,12 @@ pub(super) fn view(s: &Studio, cx: &mut Cx<Studio>, p: &Palette, w: f32, h: f32)
             [0., 0., width, height],
             true,
         );
+    }
+    if let Some(drag) = s.workspace.dragging
+        && drag.geometry[..2] == [w, h]
+        && let Some((target, r)) = drag.preview
+    {
+        tree = tree.child(snap(p, target, r));
     }
     if width > w {
         tree = row().size(w, height).min_h(height).scroll_x().child(tree);

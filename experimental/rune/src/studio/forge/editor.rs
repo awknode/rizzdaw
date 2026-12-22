@@ -1219,6 +1219,18 @@ mod tests {
         assert!(rt.state.automation_visible());
         assert!(rt.find("automation-panel").is_some());
         assert!(rt.find("notes-editor").is_none());
+        let (gx, gy) = rt.find("compose-grip").unwrap();
+        let (ax, ay) = rt.find("compose-pane-automation").unwrap();
+        rt.pointer_down(gx, gy);
+        rt.pointer_move(ax, ay + 110.);
+        rt.frame(0.016);
+        assert!(rt.find("compose-snap").is_some());
+        assert!(rt.find("notes-editor").is_none());
+        rt.update(|s, tx| assert!(crate::workspace::escape(s, tx)));
+        rt.pointer_up(ax, ay + 110.);
+        rt.settle_all();
+        assert!(rt.find("compose-snap").is_none());
+        assert!(rt.find("notes-editor").is_none());
         // A new stack reveals the previously hidden Piano Roll. Tab drops
         // must rejoin it without closing the instrument or writing history.
         rt.click("compose-move");

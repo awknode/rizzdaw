@@ -70,6 +70,7 @@ pub struct State {
     chrome: ui::State,
     solo: Option<Panel>,
     docking: bool,
+    dragging: Option<region::Move>,
     pub(crate) grains_loaded: bool,
 }
 
@@ -110,6 +111,7 @@ impl Default for State {
             chrome,
             solo: None,
             docking: false,
+            dragging: None,
             grains_loaded: false,
         }
     }
@@ -341,6 +343,8 @@ pub fn menu_open(s: &Studio) -> bool {
 /// Only the Studio host owns transient interactions. Move no handlers,
 /// staged split transactions or keyboard focus to a new song.
 pub fn interrupt(s: &mut Studio) {
+    notes::interrupt_workspace(s);
+    s.workspace.dragging = None;
     forge::precision::interrupt(s);
     forge::oscillator::interrupt(s);
     crate::eq_panel::interrupt(s);
@@ -354,7 +358,7 @@ pub fn escape(s: &mut Studio, tx: &mut Tx) -> bool {
     if !active(s) {
         return false;
     }
-    if s.workspace.docking {
+    if s.workspace.docking || s.workspace.dragging.is_some() {
         interrupt(s);
         tx.focus("compose-move", true);
     } else if menu_open(s) {
@@ -534,13 +538,16 @@ fn content(s: &Studio, cx: &mut rune::Cx<Studio>, p: &Palette, w: f32, h: f32, m
                 } else {
                     "Move tab"
                 },
-                110.,
+                if s.workspace.docking { 110. } else { 80. },
                 s.workspace.docking,
                 region::toggle_move,
             )
             .disabled(s.automation.active())
             .absolute(w - 380. * u, (y - 28. * u) * 0.5),
         );
+        if !s.workspace.docking {
+            tree = tree.child(region::grip(s, p, w, height, y));
+        }
     }
     tree.child(region::view(s, cx, p, w, height).absolute(0., y))
 }
