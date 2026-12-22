@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Harmony",
+      "clip": "Harmony Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "low_key": 50,
+        "transpose": 2
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Harmony",
+      "clip": "Harmony Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "velocity_ramp": [
+          52,
+          86
+        ]
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Harmony",
+      "clip": "Harmony Reprise",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "low_key": 50,
+        "transpose": 7,
+        "copy": true
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Drums",
+      "clip": "Drums Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "quantize": true,
+        "shift_ticks": 120,
+        "copy": true,
+        "velocity_delta": -8
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Drums",
+      "clip": "Drums Reprise",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "quantize": true,
+        "shift_ticks": 120,
+        "copy": true,
+        "velocity_delta": -5
+      }
+    }
+  ]
+}

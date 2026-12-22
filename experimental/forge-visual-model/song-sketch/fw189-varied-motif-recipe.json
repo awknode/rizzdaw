@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Lead Reprise",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 7680,
+        "low_key": 72,
+        "transpose": 2,
+        "copy": true,
+        "velocity_delta": -8
+      }
+    }
+  ]
+}

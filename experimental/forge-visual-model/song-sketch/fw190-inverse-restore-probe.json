@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Lead Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "low_key": 70,
+        "transpose": 2
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "clip": "Lead Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 15360,
+        "low_key": 70,
+        "transpose": -2
+      }
+    }
+  ]
+}

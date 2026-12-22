@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Harmony",
+      "clip": "Harmony Echo",
+      "edit": {
+        "from_tick": 0,
+        "to_tick": 960,
+        "low_key": 67,
+        "high_key": 67,
+        "transpose": -3
+      }
+    }
+  ]
+}

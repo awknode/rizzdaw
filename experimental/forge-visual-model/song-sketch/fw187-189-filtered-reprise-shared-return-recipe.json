@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Lead",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.28
+        },
+        {
+          "slot": 2,
+          "source": "key",
+          "dest": "osc1.pos",
+          "depth": 0.08
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Harmony",
+      "route": [
+        {
+          "slot": 1,
+          "source": "lfo1",
+          "dest": "filter1.cutoff",
+          "depth": -0.16
+        },
+        {
+          "slot": 2,
+          "source": "env2",
+          "dest": "osc1.pos",
+          "depth": 0.1
+        }
+      ]
+    },
+    {
+      "op": "forge",
+      "track": "Bass",
+      "route": [
+        {
+          "slot": 1,
+          "source": "velocity",
+          "dest": "filter1.cutoff",
+          "depth": 0.18
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.1
+        },
+        {
+          "tick": 15360,
+          "value": 0.16
+        },
+        {
+          "tick": 30720,
+          "value": 0.24
+        },
+        {
+          "tick": 46080,
+          "value": 0.2
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Harmony",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": -0.08
+        },
+        {
+          "tick": 15360,
+          "value": -0.14
+        },
+        {
+          "tick": 30720,
+          "value": -0.2
+        },
+        {
+          "tick": 46080,
+          "value": -0.12
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Bass",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.08
+        },
+        {
+          "tick": 15360,
+          "value": 0.12
+        },
+        {
+          "tick": 30720,
+          "value": 0.18
+        },
+        {
+          "tick": 46080,
+          "value": 0.14
+        }
+      ]
+    },
+    {
+      "op": "add_return",
+      "name": "Shared Verb",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "sends": [
+        {
+          "to": "Shared Verb",
+          "db": -13.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "route",
+      "track": "Harmony",
+      "sends": [
+        {
+          "to": "Shared Verb",
+          "db": -15.0,
+          "tap": "post"
+        }
+      ]
+    },
+    {
+      "op": "mix",
+      "track": "Shared Verb",
+      "volume_db": -9.0,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Lead",
+      "volume_db": -4.5,
+      "pan": 0.14
+    },
+    {
+      "op": "mix",
+      "track": "Harmony",
+      "volume_db": -6.0,
+      "pan": -0.12
+    },
+    {
+      "op": "mix",
+      "track": "Bass",
+      "volume_db": -2.5,
+      "pan": 0.0
+    },
+    {
+      "op": "mix",
+      "track": "Drums",
+      "volume_db": -4.0,
+      "pan": 0.0
+    }
+  ]
+}

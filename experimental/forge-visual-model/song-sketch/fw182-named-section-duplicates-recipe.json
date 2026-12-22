@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Lead Echo",
+      "at_bar": 5,
+      "copy_from": "Lead"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Lead",
+      "name": "Lead Reprise",
+      "at_bar": 9,
+      "copy_from": "Lead"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Harmony Echo",
+      "at_bar": 5,
+      "copy_from": "Harmony"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Harmony",
+      "name": "Harmony Reprise",
+      "at_bar": 9,
+      "copy_from": "Harmony"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Bass Echo",
+      "at_bar": 5,
+      "copy_from": "Bass"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Bass",
+      "name": "Bass Reprise",
+      "at_bar": 9,
+      "copy_from": "Bass"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Echo",
+      "at_bar": 5,
+      "copy_from": "Drums"
+    },
+    {
+      "op": "midi_clip",
+      "track": "Drums",
+      "name": "Drums Reprise",
+      "at_bar": 9,
+      "copy_from": "Drums"
+    }
+  ]
+}

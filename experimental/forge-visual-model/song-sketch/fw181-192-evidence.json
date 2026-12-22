@@ -1,0 +1,484 @@
+{
+  "arrangement": {
+    "bars": 12,
+    "clipRows": [
+      {
+        "clip": "Lead",
+        "firstStart": 2880,
+        "lastEnd": 15120,
+        "lengthTicks": 15360,
+        "notes": 10,
+        "startTick": 0,
+        "track": "Lead"
+      },
+      {
+        "clip": "Lead Echo",
+        "firstStart": 2880,
+        "lastEnd": 15120,
+        "lengthTicks": 15360,
+        "notes": 10,
+        "startTick": 15360,
+        "track": "Lead"
+      },
+      {
+        "clip": "Lead Reprise",
+        "firstStart": 2880,
+        "lastEnd": 15120,
+        "lengthTicks": 15360,
+        "notes": 14,
+        "startTick": 30720,
+        "track": "Lead"
+      },
+      {
+        "clip": "Harmony",
+        "firstStart": 0,
+        "lastEnd": 14920,
+        "lengthTicks": 15360,
+        "notes": 16,
+        "startTick": 0,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Harmony Echo",
+        "firstStart": 0,
+        "lastEnd": 14920,
+        "lengthTicks": 15360,
+        "notes": 16,
+        "startTick": 15360,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Harmony Reprise",
+        "firstStart": 0,
+        "lastEnd": 14920,
+        "lengthTicks": 15360,
+        "notes": 28,
+        "startTick": 30720,
+        "track": "Harmony"
+      },
+      {
+        "clip": "Bass",
+        "firstStart": 480,
+        "lastEnd": 14640,
+        "lengthTicks": 15360,
+        "notes": 8,
+        "startTick": 0,
+        "track": "Bass"
+      },
+      {
+        "clip": "Bass Echo",
+        "firstStart": 480,
+        "lastEnd": 14640,
+        "lengthTicks": 15360,
+        "notes": 8,
+        "startTick": 15360,
+        "track": "Bass"
+      },
+      {
+        "clip": "Bass Reprise",
+        "firstStart": 480,
+        "lastEnd": 14640,
+        "lengthTicks": 15360,
+        "notes": 8,
+        "startTick": 30720,
+        "track": "Bass"
+      },
+      {
+        "clip": "Drums",
+        "firstStart": 0,
+        "lastEnd": 14480,
+        "lengthTicks": 15360,
+        "notes": 20,
+        "startTick": 0,
+        "track": "Drums"
+      },
+      {
+        "clip": "Drums Echo",
+        "firstStart": 0,
+        "lastEnd": 14600,
+        "lengthTicks": 15360,
+        "notes": 40,
+        "startTick": 15360,
+        "track": "Drums"
+      },
+      {
+        "clip": "Drums Reprise",
+        "firstStart": 0,
+        "lastEnd": 14600,
+        "lengthTicks": 15360,
+        "notes": 40,
+        "startTick": 30720,
+        "track": "Drums"
+      }
+    ],
+    "clips": 12,
+    "deviceCount": 1,
+    "finalProjectRevision": "38b12b53234bd712f6946dac992039753ba28b4de37de7189ea7a3edace6231a",
+    "notes": 218,
+    "returns": [
+      "Shared Verb"
+    ],
+    "tempoBpm": 112,
+    "ticksPerBar": 3840,
+    "tracks": 4
+  },
+  "assignment": "FW181-192 reversible phrase development",
+  "backingMedia": {
+    "bytes": 78995936,
+    "nonzeroRows": 0,
+    "note": "rows include original and independent rebuild scratch trees",
+    "rows": 24
+  },
+  "cli": {
+    "actionsCount": 29,
+    "actionsSchemaSha256": "343caff203ad5daae755cb51b9a802c69bda0a430f5ca3f84bab9960c4f5655c",
+    "binary": "/tmp/rizzdaw-astra-52764fc5/target/release/rizzdaw-cli",
+    "binarySha256": "357bda07e737762dc6568a7a20e0f7e7a7d8b565b8e1cf540587d9a8d1d6634d",
+    "buildExit": 0,
+    "commit": "52764fc5bd655f1b99eb0f5dd1aae4253aa13a70",
+    "parent": "88d161704f87dd12fa23814263101f5b63cd8f6b",
+    "tree": "41ae99aeb2219d4b9f140913fc91fe2d7895f004",
+    "version": "rizzdaw-cli 0.2"
+  },
+  "commands": {
+    "directCliInvocations": 26,
+    "exact": [
+      "rizzdaw-cli actions",
+      "rizzdaw-cli blank OUT/fw181-blank.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-blank.rizz.json fw181-foundation-modal-motif-recipe.json OUT/fw181-01-foundation.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-01-foundation.rizz.json fw181-sparse-modal-motif-recipe.json OUT/fw181-02-motif.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-02-motif.rizz.json fw182-named-section-duplicates-recipe.json OUT/fw181-03-duplicates.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-03-duplicates.rizz.json fw183-186-phrase-development-edits-recipe.json OUT/fw181-04-development.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-04-development.rizz.json fw187-189-filtered-reprise-shared-return-recipe.json OUT/fw181-05-return.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-05-return.rizz.json fw189-varied-motif-recipe.json OUT/fw181-final.rizz.json",
+      "rizzdaw-cli inspect OUT/fw181-final.rizz.json",
+      "rizzdaw-cli validate OUT/fw181-final.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-03-duplicates.rizz.json fw190-inverse-restore-probe.json OUT/fw190-restored.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-final.rizz.json fw192-empty-selection-probe.json OUT/fw192-empty-selection.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-final.rizz.json fw192-collision-probe.json OUT/fw192-collision.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-final.rizz.json fw192-single-onset-ramp-probe.json OUT/fw192-single-onset-ramp.rizz.json",
+      "rizzdaw-cli apply OUT/fw181-final.rizz.json fw192-inversion-gap-probe.json OUT/fw192-inversion-gap.rizz.json",
+      "rizzdaw-cli render OUT/fw181-final.rizz.json OUT/fw181-final-b512.wav --range 12 --block 512",
+      "rizzdaw-cli render OUT/fw181-final.rizz.json OUT/fw181-final-b127.wav --range 12 --block 127",
+      "repeat blank plus six applies into OUT/fw181r-final.rizz.json",
+      "rizzdaw-cli render OUT/fw181r-final.rizz.json OUT/fw181-rebuild-b512.wav --range 12 --block 512"
+    ],
+    "exit0": 22,
+    "intentionalExit64": 4,
+    "nonzeroUnexpected": 0
+  },
+  "fw181SparseModalMotif": {
+    "keyCenter": "D Dorian",
+    "leadNotes": 10,
+    "pickup": "first Lead attack at clip tick 2880, one beat before bar 2 downbeat",
+    "sparseDensity": "10 Lead notes across four bars",
+    "supportVoices": [
+      "Harmony",
+      "Bass",
+      "Drums"
+    ]
+  },
+  "fw182NamedSectionDuplicate": {
+    "copiesExactBeforeDevelopment": {
+      "Bass": {
+        "echo": true,
+        "reprise": true
+      },
+      "Drums": {
+        "echo": true,
+        "reprise": true
+      },
+      "Harmony": {
+        "echo": true,
+        "reprise": true
+      },
+      "Lead": {
+        "echo": true,
+        "reprise": true
+      }
+    },
+    "copyActions": 8,
+    "independentBackingsAfterDevelopment": {
+      "Bass": true,
+      "Drums": true,
+      "Harmony": true,
+      "Lead": true
+    }
+  },
+  "fw183PitchBandPreservePedal": {
+    "pedalCount": 4,
+    "pedalKey": 38,
+    "pedalPitchStartDurationExact": true,
+    "pedalVelocitiesArePartOfRamp": [
+      52,
+      63,
+      75,
+      86
+    ],
+    "selection": "Harmony Echo keys >=50 transpose +2"
+  },
+  "fw184VelocityRamp": {
+    "attackVelocities": [
+      52,
+      63,
+      75,
+      86
+    ],
+    "observedUniqueOnsetVelocities": [
+      [
+        0,
+        52
+      ],
+      [
+        3840,
+        63
+      ],
+      [
+        7680,
+        75
+      ],
+      [
+        11520,
+        86
+      ]
+    ],
+    "selection": "all Harmony Echo chord attacks in 0..15360"
+  },
+  "fw185CopyHarmonyAtFifth": {
+    "finalUpperCount": 24,
+    "initialUpperCount": 12,
+    "pedalCount": 4,
+    "selection": "Harmony Reprise keys >=50 transpose +7 copy",
+    "totalNotes": 28
+  },
+  "fw186CounterRhythm": {
+    "copy": true,
+    "drumsEchoFinalCount": 40,
+    "drumsEchoOriginalCount": 20,
+    "missingExpectedShiftCopies": 0,
+    "quantize": true,
+    "selection": "all Drums Echo and Reprise attacks",
+    "shiftTicks": 120,
+    "velocityDelta": -8
+  },
+  "fw187FilteredRepriseSignedMatrix": {
+    "bassAutomationValues": [
+      0.08,
+      0.12,
+      0.18,
+      0.14
+    ],
+    "bassBaseDepth": 0.18,
+    "harmonyAutomationValues": [
+      -0.08,
+      -0.14,
+      -0.2,
+      -0.12
+    ],
+    "harmonyBaseDepth": -0.16,
+    "leadAutomationValues": [
+      0.1,
+      0.16,
+      0.24,
+      0.2
+    ],
+    "leadBaseDepth": 0.28,
+    "signedNegativeLane": true,
+    "targets": [
+      "forge:matrix.1.depth"
+    ]
+  },
+  "fw188ContrastingOriginalPatchPair": {
+    "allTablesCanonicalFactoryEntries": true,
+    "harmonyTables": [
+      "Quiet Nave",
+      "Slow Braid"
+    ],
+    "intentionalContrast": "short bright polyphonic Lead versus slow widening layered Harmony pad",
+    "leadTables": [
+      "Glass Pennant",
+      "Basic"
+    ]
+  },
+  "fw189VariedMotifSharedReturn": {
+    "copySelection": "first two bars keys >=72 transpose +2 copy velocity -8",
+    "harmonySendDb": -15.0,
+    "leadRepriseFinalNotes": 14,
+    "leadRepriseInitialNotes": 10,
+    "leadSendDb": -13.0,
+    "motifKeys": [
+      72,
+      74,
+      76,
+      77,
+      78,
+      79
+    ],
+    "sharedReturn": "Shared Verb"
+  },
+  "fw190InverseOperationsRestore": {
+    "allClipNotesExactRestored": true,
+    "applyExit": 0,
+    "changed": false,
+    "leadEchoExactRestored": true,
+    "operations": [
+      "transpose +2 keys >=70 on Lead Echo",
+      "transpose -2 keys >=70 on Lead Echo"
+    ],
+    "sourceRevisionEqualsOutputRevision": true
+  },
+  "fw191FreshReplayReopenLandmarks": {
+    "block127Equals512": true,
+    "freshRebuildSemanticEqualIgnoringGeneratedIdsMetadata": true,
+    "inspectExit": 0,
+    "rebuildRenderBitExact": true,
+    "sectionLandmarks": {
+      "echo development": {
+        "peak": 0.04037286341190338,
+        "rms": 0.010510539804228254,
+        "seconds": [
+          8.571,
+          17.143
+        ]
+      },
+      "filtered varied reprise": {
+        "peak": 0.046486563980579376,
+        "rms": 0.010665191967713462,
+        "seconds": [
+          17.143,
+          25.714
+        ]
+      },
+      "motif statement": {
+        "peak": 0.04258286766707897,
+        "rms": 0.010328812624684979,
+        "seconds": [
+          0.0,
+          8.571
+        ]
+      }
+    },
+    "validateExit": 0
+  },
+  "fw192StructuredFailures": [
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "edit: no matching note attacks",
+      "probe": "fw192-empty-selection-probe.json"
+    },
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "edit: collision at tick 0 key 64",
+      "probe": "fw192-collision-probe.json"
+    },
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "edit.velocity_ramp: distinct endpoints require two different attack times",
+      "probe": "fw192-single-onset-ramp-probe.json"
+    },
+    {
+      "code": "invalid_action",
+      "exit": 64,
+      "index": 0,
+      "message": "edit: unknown field `invert`, expected one of `from_tick`, `to_tick`, `low_key`, `high_key`, `transpose`, `shift_ticks`, `duration_ticks`, `quantize`, `copy`, `velocity_delta`, `velocity_ramp`",
+      "probe": "fw192-inversion-gap-probe.json"
+    }
+  ],
+  "limits": [
+    "render is deterministic offline evidence, not acoustic listening or realtime CPU evidence",
+    "copy_from placement remains integer-bar only",
+    "direct-Forge clip rename remains unavailable",
+    "exact note tails still cannot cross clip ends",
+    "note_edit has no inversion/retrograde/delete field; inversion probe fails schema validation",
+    "velocity ramp requires at least two distinct attack times",
+    "silent generated backing WAV/project artifacts remain local and uncommitted"
+  ],
+  "recipes": [
+    {
+      "actions": 10,
+      "bytes": 3946,
+      "file": "fw181-foundation-modal-motif-recipe.json",
+      "sha256": "46e3eae895868b9194da1e9dcfbd61e797ec45281c2f5285f2c7fa626db238d5"
+    },
+    {
+      "actions": 4,
+      "bytes": 6887,
+      "file": "fw181-sparse-modal-motif-recipe.json",
+      "sha256": "e5eefee03ac17796f270157ce381438cfd82ee4833709c653f4f7a3c6de1dbbe"
+    },
+    {
+      "actions": 8,
+      "bytes": 1138,
+      "file": "fw182-named-section-duplicates-recipe.json",
+      "sha256": "79bdaa96080ad668e5d5801a4a9b48f0df96fcdbce9f18792ede7c5b2b815ade"
+    },
+    {
+      "actions": 5,
+      "bytes": 1264,
+      "file": "fw183-186-phrase-development-edits-recipe.json",
+      "sha256": "7a05d2fcd10759be20d154b3fba9e1d06f1ef7a8064fe46ebc64b639761e8e6e"
+    },
+    {
+      "actions": 14,
+      "bytes": 3091,
+      "file": "fw187-189-filtered-reprise-shared-return-recipe.json",
+      "sha256": "6bd62c6616ada5b1627f20799485c84fbc1e96de553e2d4aa67021d52b18e608"
+    },
+    {
+      "actions": 1,
+      "bytes": 300,
+      "file": "fw189-varied-motif-recipe.json",
+      "sha256": "453115fc69b69bc635605f8cd73c1dbe85ed2dec3445bbd7757d931842203fde"
+    },
+    {
+      "actions": 2,
+      "bytes": 455,
+      "file": "fw190-inverse-restore-probe.json",
+      "sha256": "12638b505722b9e61ed3a7023d81439e285d00613817ab309ffc6a82ba24b531"
+    },
+    {
+      "actions": 1,
+      "bytes": 221,
+      "file": "fw192-empty-selection-probe.json",
+      "sha256": "5666140c2ebd982d90c368717fdacf1fc208f298b53a83e6efe34bd46bd2ea01"
+    },
+    {
+      "actions": 1,
+      "bytes": 275,
+      "file": "fw192-collision-probe.json",
+      "sha256": "cf46b58e56a71f2239043b5c5369ff22f62c1299e94be348472f569290bedd84"
+    },
+    {
+      "actions": 1,
+      "bytes": 268,
+      "file": "fw192-single-onset-ramp-probe.json",
+      "sha256": "0bb00d3663e66ee56c9caefd7659286811fc1ca3b5c3455e0161329aeb403a61"
+    },
+    {
+      "actions": 1,
+      "bytes": 223,
+      "file": "fw192-inversion-gap-probe.json",
+      "sha256": "ec219cfc0d1185e23aa837979fc3c069375c25d610ccd85d0541926f5495292e"
+    }
+  ],
+  "render": {
+    "block127ElapsedSeconds": 3.58,
+    "block127Exit": 0,
+    "block512ElapsedSeconds": 4.04,
+    "block512Exit": 0,
+    "bytes": 9874356,
+    "finalSha256": "a14bae411f11db6b5b4100ff8c0aa08fe21e364b9b4aea66090878ce5a079365",
+    "frames": 1234286,
+    "peak": 0.046486563980579376,
+    "rebuildRenderExit": 0,
+    "rms": 0.010502414587533891,
+    "seconds": 25.714291666666668
+  },
+  "schema": 1
+}

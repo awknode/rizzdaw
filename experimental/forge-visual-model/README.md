@@ -2091,3 +2091,32 @@ FW180 preserves four executable expressive blockers: direct-Forge clip rename,
 integer-bar-only `midi_clip`, no exact cross-boundary tails, and no copy/duplicate
 section transaction (`unknown op "copy_clip"`). No DSP/product/CLI/Studio/Rune
 or hosted implementation changed; no media/project/binary artifacts are committed.
+## FW181–192 reversible modal phrase study
+
+`cargo run --locked --release --example fw181_192_reversible_phrase` validates
+the consumable phrase-development arrangement/evidence for “Lantern Answer —
+reversible modal phrase study”. The walkthrough and regeneration commands are
+in `song-sketch/FW181-192-REVERSIBLE-PHRASE.md`; row-level hashes, exits,
+mappings, comparisons and limitations are in `song-sketch/fw181-192-evidence.json`.
+
+The arrangement is a 12-bar D-Dorian phrase study at 112 BPM: sparse modal
+statement, named Echo development and filtered varied Reprise. It uses four
+editable live-Forge voices (Lead, Harmony, Bass, Drums), 12 independently
+editable four-bar clips, 218 final notes and one shared reverb return. Lead is
+a short bright original `Glass Pennant`/`Basic` patch; Harmony is an
+intentionally contrasting slow `Quiet Nave`/`Slow Braid` patch.
+
+FW182 uses the new `midi_clip.copy_from` operation for all eight named Echo
+and Reprise duplicates. FW183–186 use `note_edit` to transpose a pitch band
+while preserving pedal pitch/time/duration, ramp chord-attack velocities,
+copy harmony at the fifth, and layer quantized +120-tick counter-rhythm.
+FW190 proves an inverse +2/-2 transpose restores Lead Echo exactly with the
+same source/output revision. Fresh rebuilds are semantically equal after
+canonicalizing generated IDs/metadata, and final/rebuild/block127/block512
+render bytes are bit-identical. Final render SHA-256 is
+`a14bae411f11db6b5b4100ff8c0aa08fe21e364b9b4aea66090878ce5a079365`.
+
+FW192 preserves four executable editing boundaries: empty selection, atomic
+collision protection, single-onset velocity-ramp rejection and missing
+inversion/retrograde support. No DSP/product/CLI/Studio/Rune or hosted
+implementation changed; no media/project/binary artifacts are committed.
