@@ -3316,7 +3316,7 @@ fn uiw27_open_typed_with_destination_and_ids() {
     });
     assert_eq!(intents.len(), 1);
     let dbg = format!("{:?}", intents[0]);
-    assert!(dbg.contains("OpenRequested") && dbg.contains("\"eq\"") && dbg.contains("SplitRight"), "typed id + destination: {dbg}");
+    assert!(dbg.contains("OpenPanel") && dbg.contains("\"eq\"") && dbg.contains("SplitRight"), "typed id + destination: {dbg}");
     // Unsupported destination refuses.
     let intents = sp_reduce(&mut rt.state, SurfacePickerAction::Confirm {
         picker: "sp".into(), destination: Destination::SplitTop, revision: rev,
@@ -3338,7 +3338,7 @@ fn uiw27_open_unfocused_focuses_not_duplicates() {
         picker: "sp".into(), destination: Destination::ExistingGroup, revision: rev,
     });
     assert_eq!(intents.len(), 1);
-    assert!(format!("{:?}", intents[0]).contains("FocusRequested"), "focus not duplicate open");
+    assert!(format!("{:?}", intents[0]).contains("FocusPanel"), "focus not duplicate open");
 }
 
 #[test]

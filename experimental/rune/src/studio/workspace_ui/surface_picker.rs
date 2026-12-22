@@ -83,9 +83,9 @@ pub enum SurfacePickerAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfacePickerIntent {
-    OpenRequested { picker: String, surface: String, destination: Destination, gesture_id: u64 },
+    OpenPanel { picker: String, surface: String, destination: Destination, gesture_id: u64 },
     /// Surface already open: typed focus request instead of a duplicate.
-    FocusRequested { picker: String, surface: String, gesture_id: u64 },
+    FocusPanel { picker: String, surface: String, gesture_id: u64 },
 }
 
 pub trait SurfacePickerHost {
@@ -157,9 +157,9 @@ pub fn reduce<S: SurfacePickerHost>(s: &mut S, action: SurfacePickerAction) -> V
             let id = ui.gesture_seq;
             let _ = intent_kind;
             vec![if is_open {
-                SurfacePickerIntent::FocusRequested { picker, surface, gesture_id: id }
+                SurfacePickerIntent::FocusPanel { picker, surface, gesture_id: id }
             } else {
-                SurfacePickerIntent::OpenRequested { picker, surface, destination, gesture_id: id }
+                SurfacePickerIntent::OpenPanel { picker, surface, destination, gesture_id: id }
             }]
         }
     }
