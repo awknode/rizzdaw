@@ -1,0 +1,2166 @@
+{
+  "boundaries": [
+    "lane markers are presentation geometry, not audio voice positions or output metering",
+    "pan coordinate is semantic center pan before equal-power square-root gain conversion; left/right coefficients are not shown",
+    "gain/radius reflect center-side blend presentation, not post-normalization loudness; adaptive coherence normalization is outside the static lane display",
+    "valid descriptor domains keep canonical coordinates inside their fixed axes; coordinate clamps are defensive host-neutral bounds, not extra editable ranges",
+    "the display uses base patch scalar values only and does not animate phase, detune beating, coherence, or time-varying state",
+    "osc1 and osc2 use the same presentation law with independent patch state; there is no cross-operator coupling in this display"
+  ],
+  "descriptorDomains": {
+    "blend": {
+      "default": 0.5,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "taper": "Linear",
+      "unit": "r"
+    },
+    "curve": {
+      "default": 1.0,
+      "maximum": 4.0,
+      "minimum": 0.25,
+      "taper": "Log",
+      "unit": "r"
+    },
+    "detune": {
+      "default": 10.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "taper": "Linear",
+      "unit": "cents"
+    },
+    "spread": {
+      "default": 0.5,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "taper": "Linear",
+      "unit": "r"
+    },
+    "unison": {
+      "default": 1.0,
+      "maximum": 16.0,
+      "minimum": 1.0,
+      "taper": "Integer",
+      "unit": ""
+    }
+  },
+  "fixture": "fw18-pan-spread-unison-bounds",
+  "geometryCases": [
+    {
+      "accepted": false,
+      "error": "Forge oscillator width must be at least 280 logical points",
+      "height": 564.0,
+      "width": 279.0
+    },
+    {
+      "accepted": true,
+      "compact": true,
+      "height": 564.0,
+      "plotBounds": {
+        "height": 27.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      },
+      "requiredHeight": 564.0,
+      "stackBounds": {
+        "height": 52.0,
+        "width": 280.0,
+        "x": 0.0,
+        "y": 512.0
+      },
+      "width": 280.0
+    },
+    {
+      "accepted": false,
+      "error": "Forge oscillator height must be at least 564 logical points",
+      "height": 563.0,
+      "width": 280.0
+    },
+    {
+      "accepted": true,
+      "compact": true,
+      "height": 564.0,
+      "plotBounds": {
+        "height": 27.0,
+        "width": 499.0,
+        "x": 10.0,
+        "y": 533.0
+      },
+      "requiredHeight": 564.0,
+      "stackBounds": {
+        "height": 52.0,
+        "width": 519.0,
+        "x": 0.0,
+        "y": 512.0
+      },
+      "width": 519.0
+    },
+    {
+      "accepted": true,
+      "compact": false,
+      "height": 416.0,
+      "plotBounds": {
+        "height": 85.0,
+        "width": 248.0,
+        "x": 262.0,
+        "y": 205.0
+      },
+      "requiredHeight": 416.0,
+      "stackBounds": {
+        "height": 110.0,
+        "width": 268.0,
+        "x": 252.0,
+        "y": 184.0
+      },
+      "width": 520.0
+    },
+    {
+      "accepted": true,
+      "compact": false,
+      "height": 416.0,
+      "plotBounds": {
+        "height": 85.0,
+        "width": 528.0,
+        "x": 262.0,
+        "y": 205.0
+      },
+      "requiredHeight": 416.0,
+      "stackBounds": {
+        "height": 110.0,
+        "width": 548.0,
+        "x": 252.0,
+        "y": 184.0
+      },
+      "width": 800.0
+    }
+  ],
+  "identicalSettingsLaneModelEquality": true,
+  "measuredCases": [
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        140.0,
+        140.0
+      ],
+      "centerYRange": [
+        546.5,
+        546.5
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.0,
+          "physical": 1.0,
+          "readout": "1"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 0.1,
+          "physical": 10.0,
+          "readout": "10.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 1.0,
+        "detune": 10.0,
+        "spread": 0.5,
+        "unison": 1.0
+      },
+      "laneCount": 1,
+      "laneCountText": "1 lane",
+      "lanes": [
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 1.0,
+          "index": 0,
+          "offset": 0.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 8.5,
+            "left": 125.0,
+            "right": 125.0,
+            "top": 8.5
+          },
+          "radius": 5.0,
+          "tuningText": "+0.00 ct"
+        }
+      ],
+      "name": "default-unison1",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        538.0,
+        555.0
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.06666666666666667,
+          "physical": 2.0,
+          "readout": "2"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 1.0,
+          "physical": 100.0,
+          "readout": "100.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 1.0,
+        "detune": 100.0,
+        "spread": 1.0,
+        "unison": 2.0
+      },
+      "laneCount": 2,
+      "laneCountText": "2 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 555.0,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": -100.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 0.75,
+            "left": 0.75,
+            "right": 250.75,
+            "top": 17.75
+          },
+          "radius": 4.25,
+          "tuningText": "-100.00 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 538.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 100.0,
+          "gain": 0.5,
+          "index": 1,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 17.75,
+            "left": 250.75,
+            "right": 0.75,
+            "top": 0.75
+          },
+          "radius": 4.25,
+          "tuningText": "+100.00 ct"
+        }
+      ],
+      "name": "unison2-endpoints",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        140.0,
+        140.0
+      ],
+      "centerYRange": [
+        546.5,
+        546.5
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.13333333333333333,
+          "physical": 3.0,
+          "readout": "3"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 1.0,
+        "detune": 0.0,
+        "spread": 0.0,
+        "unison": 3.0
+      },
+      "laneCount": 3,
+      "laneCountText": "3 lanes",
+      "lanes": [
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 9.25,
+            "left": 125.75,
+            "right": 125.75,
+            "top": 9.25
+          },
+          "radius": 4.25,
+          "tuningText": "+0.00 ct"
+        },
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 0.5,
+          "index": 1,
+          "offset": 0.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 9.25,
+            "left": 125.75,
+            "right": 125.75,
+            "top": 9.25
+          },
+          "radius": 4.25,
+          "tuningText": "+0.00 ct"
+        },
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 0.5,
+          "index": 2,
+          "offset": 1.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 9.25,
+            "left": 125.75,
+            "right": 125.75,
+            "top": 9.25
+          },
+          "radius": 4.25,
+          "tuningText": "+0.00 ct"
+        }
+      ],
+      "name": "unison3-flat-center",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        538.0,
+        555.0
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.2,
+          "physical": 4.0,
+          "readout": "4"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 1.0,
+          "physical": 100.0,
+          "readout": "100.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 1.0,
+        "detune": 100.0,
+        "spread": 1.0,
+        "unison": 4.0
+      },
+      "laneCount": 4,
+      "laneCountText": "4 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 555.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -100.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 0.75,
+            "left": 0.75,
+            "right": 250.75,
+            "top": 17.75
+          },
+          "radius": 4.25,
+          "tuningText": "-100.00 ct"
+        },
+        {
+          "centerX": 98.33332824707031,
+          "centerY": 549.3333129882812,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": -33.333335876464844,
+          "gain": 0.5,
+          "index": 1,
+          "offset": -0.3333333432674408,
+          "pan": -0.3333333432674408,
+          "panText": "L 33%",
+          "plotMargins": {
+            "bottom": 6.41668701171875,
+            "left": 84.08332824707031,
+            "right": 167.4166717529297,
+            "top": 12.08331298828125
+          },
+          "radius": 4.25,
+          "tuningText": "-33.33 ct"
+        },
+        {
+          "centerX": 181.6666717529297,
+          "centerY": 543.6666870117188,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 33.333335876464844,
+          "gain": 0.5,
+          "index": 2,
+          "offset": 0.3333333432674408,
+          "pan": 0.3333333432674408,
+          "panText": "R 33%",
+          "plotMargins": {
+            "bottom": 12.08331298828125,
+            "left": 167.4166717529297,
+            "right": 84.08332824707031,
+            "top": 6.41668701171875
+          },
+          "radius": 4.25,
+          "tuningText": "+33.33 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 538.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 100.0,
+          "gain": 0.5,
+          "index": 3,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 17.75,
+            "left": 250.75,
+            "right": 0.75,
+            "top": 0.75
+          },
+          "radius": 4.25,
+          "tuningText": "+100.00 ct"
+        }
+      ],
+      "name": "unison4-full",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        538.0,
+        555.0
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 1.0,
+          "physical": 16.0,
+          "readout": "16"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 1.0,
+          "physical": 100.0,
+          "readout": "100.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.0,
+          "physical": 0.25,
+          "readout": "0.250"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 0.25,
+        "detune": 100.0,
+        "spread": 1.0,
+        "unison": 16.0
+      },
+      "laneCount": 16,
+      "laneCountText": "16 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 555.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -100.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 0.75,
+            "left": 0.75,
+            "right": 250.75,
+            "top": 17.75
+          },
+          "radius": 4.25,
+          "tuningText": "-100.00 ct"
+        },
+        {
+          "centerX": 31.66666603088379,
+          "centerY": 554.7012939453125,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -96.4857177734375,
+          "gain": 0.5,
+          "index": 1,
+          "offset": -0.8666666746139526,
+          "pan": -0.8666666746139526,
+          "panText": "L 87%",
+          "plotMargins": {
+            "bottom": 1.0487060546875,
+            "left": 17.41666603088379,
+            "right": 234.08334350585938,
+            "top": 17.4512939453125
+          },
+          "radius": 4.25,
+          "tuningText": "-96.49 ct"
+        },
+        {
+          "centerX": 48.33333206176758,
+          "centerY": 554.3658447265625,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -92.53912353515625,
+          "gain": 0.5,
+          "index": 2,
+          "offset": -0.7333333492279053,
+          "pan": -0.7333333492279053,
+          "panText": "L 73%",
+          "plotMargins": {
+            "bottom": 1.3841552734375,
+            "left": 34.08333206176758,
+            "right": 217.4166717529297,
+            "top": 17.1158447265625
+          },
+          "radius": 4.25,
+          "tuningText": "-92.54 ct"
+        },
+        {
+          "centerX": 65.0,
+          "centerY": 553.98095703125,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -88.01117706298828,
+          "gain": 0.5,
+          "index": 3,
+          "offset": -0.6000000238418579,
+          "pan": -0.6000000238418579,
+          "panText": "L 60%",
+          "plotMargins": {
+            "bottom": 1.76904296875,
+            "left": 50.75,
+            "right": 200.75,
+            "top": 16.73095703125
+          },
+          "radius": 4.25,
+          "tuningText": "-88.01 ct"
+        },
+        {
+          "centerX": 81.66666412353516,
+          "centerY": 553.525390625,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -82.65167999267578,
+          "gain": 0.5,
+          "index": 4,
+          "offset": -0.46666666865348816,
+          "pan": -0.46666666865348816,
+          "panText": "L 47%",
+          "plotMargins": {
+            "bottom": 2.224609375,
+            "left": 67.41666412353516,
+            "right": 184.08334350585938,
+            "top": 16.275390625
+          },
+          "radius": 4.25,
+          "tuningText": "-82.65 ct"
+        },
+        {
+          "centerX": 98.33332824707031,
+          "centerY": 552.9586181640625,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -75.98357391357422,
+          "gain": 0.5,
+          "index": 5,
+          "offset": -0.3333333432674408,
+          "pan": -0.3333333432674408,
+          "panText": "L 33%",
+          "plotMargins": {
+            "bottom": 2.7913818359375,
+            "left": 84.08332824707031,
+            "right": 167.4166717529297,
+            "top": 15.7086181640625
+          },
+          "radius": 4.25,
+          "tuningText": "-75.98 ct"
+        },
+        {
+          "centerX": 115.0,
+          "centerY": 552.1842651367188,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -66.87403106689453,
+          "gain": 0.5,
+          "index": 6,
+          "offset": -0.20000000298023224,
+          "pan": -0.20000000298023224,
+          "panText": "L 20%",
+          "plotMargins": {
+            "bottom": 3.56573486328125,
+            "left": 100.75,
+            "right": 150.75,
+            "top": 14.93426513671875
+          },
+          "radius": 4.25,
+          "tuningText": "-66.87 ct"
+        },
+        {
+          "centerX": 131.66665649414062,
+          "centerY": 550.8191528320312,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": -50.81327438354492,
+          "gain": 0.5,
+          "index": 7,
+          "offset": -0.06666667014360428,
+          "pan": -0.06666667014360428,
+          "panText": "L 7%",
+          "plotMargins": {
+            "bottom": 4.93084716796875,
+            "left": 117.41665649414062,
+            "right": 134.08334350585938,
+            "top": 13.56915283203125
+          },
+          "radius": 4.25,
+          "tuningText": "-50.81 ct"
+        },
+        {
+          "centerX": 148.33334350585938,
+          "centerY": 542.1808471679688,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 50.81327438354492,
+          "gain": 0.5,
+          "index": 8,
+          "offset": 0.06666667014360428,
+          "pan": 0.06666667014360428,
+          "panText": "R 7%",
+          "plotMargins": {
+            "bottom": 13.56915283203125,
+            "left": 134.08334350585938,
+            "right": 117.41665649414062,
+            "top": 4.93084716796875
+          },
+          "radius": 4.25,
+          "tuningText": "+50.81 ct"
+        },
+        {
+          "centerX": 165.0,
+          "centerY": 540.8157348632812,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 66.87403106689453,
+          "gain": 0.5,
+          "index": 9,
+          "offset": 0.20000000298023224,
+          "pan": 0.20000000298023224,
+          "panText": "R 20%",
+          "plotMargins": {
+            "bottom": 14.93426513671875,
+            "left": 150.75,
+            "right": 100.75,
+            "top": 3.56573486328125
+          },
+          "radius": 4.25,
+          "tuningText": "+66.87 ct"
+        },
+        {
+          "centerX": 181.6666717529297,
+          "centerY": 540.0413818359375,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 75.98357391357422,
+          "gain": 0.5,
+          "index": 10,
+          "offset": 0.3333333432674408,
+          "pan": 0.3333333432674408,
+          "panText": "R 33%",
+          "plotMargins": {
+            "bottom": 15.7086181640625,
+            "left": 167.4166717529297,
+            "right": 84.08332824707031,
+            "top": 2.7913818359375
+          },
+          "radius": 4.25,
+          "tuningText": "+75.98 ct"
+        },
+        {
+          "centerX": 198.33334350585938,
+          "centerY": 539.474609375,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 82.65167999267578,
+          "gain": 0.5,
+          "index": 11,
+          "offset": 0.46666666865348816,
+          "pan": 0.46666666865348816,
+          "panText": "R 47%",
+          "plotMargins": {
+            "bottom": 16.275390625,
+            "left": 184.08334350585938,
+            "right": 67.41665649414062,
+            "top": 2.224609375
+          },
+          "radius": 4.25,
+          "tuningText": "+82.65 ct"
+        },
+        {
+          "centerX": 215.0,
+          "centerY": 539.01904296875,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 88.01117706298828,
+          "gain": 0.5,
+          "index": 12,
+          "offset": 0.6000000238418579,
+          "pan": 0.6000000238418579,
+          "panText": "R 60%",
+          "plotMargins": {
+            "bottom": 16.73095703125,
+            "left": 200.75,
+            "right": 50.75,
+            "top": 1.76904296875
+          },
+          "radius": 4.25,
+          "tuningText": "+88.01 ct"
+        },
+        {
+          "centerX": 231.6666717529297,
+          "centerY": 538.6341552734375,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 92.53912353515625,
+          "gain": 0.5,
+          "index": 13,
+          "offset": 0.7333333492279053,
+          "pan": 0.7333333492279053,
+          "panText": "R 73%",
+          "plotMargins": {
+            "bottom": 17.1158447265625,
+            "left": 217.4166717529297,
+            "right": 34.08332824707031,
+            "top": 1.3841552734375
+          },
+          "radius": 4.25,
+          "tuningText": "+92.54 ct"
+        },
+        {
+          "centerX": 248.3333282470703,
+          "centerY": 538.2987060546875,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 96.4857177734375,
+          "gain": 0.5,
+          "index": 14,
+          "offset": 0.8666666746139526,
+          "pan": 0.8666666746139526,
+          "panText": "R 87%",
+          "plotMargins": {
+            "bottom": 17.4512939453125,
+            "left": 234.0833282470703,
+            "right": 17.416671752929688,
+            "top": 1.0487060546875
+          },
+          "radius": 4.25,
+          "tuningText": "+96.49 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 538.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 100.0,
+          "gain": 0.5,
+          "index": 15,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 17.75,
+            "left": 250.75,
+            "right": 0.75,
+            "top": 0.75
+          },
+          "radius": 4.25,
+          "tuningText": "+100.00 ct"
+        }
+      ],
+      "name": "unison16-quarter-curve",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        538.0,
+        555.0
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 1.0,
+          "physical": 16.0,
+          "readout": "16"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 1.0,
+          "physical": 100.0,
+          "readout": "100.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 1.0,
+          "physical": 4.0,
+          "readout": "4.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 4.0,
+        "detune": 100.0,
+        "spread": 1.0,
+        "unison": 16.0
+      },
+      "laneCount": 16,
+      "laneCountText": "16 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 555.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -100.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 0.75,
+            "left": 0.75,
+            "right": 250.75,
+            "top": 17.75
+          },
+          "radius": 4.25,
+          "tuningText": "-100.00 ct"
+        },
+        {
+          "centerX": 31.66666603088379,
+          "centerY": 551.29541015625,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -56.41679000854492,
+          "gain": 0.5,
+          "index": 1,
+          "offset": -0.8666666746139526,
+          "pan": -0.8666666746139526,
+          "panText": "L 87%",
+          "plotMargins": {
+            "bottom": 4.45458984375,
+            "left": 17.41666603088379,
+            "right": 234.08334350585938,
+            "top": 14.04541015625
+          },
+          "radius": 4.25,
+          "tuningText": "-56.42 ct"
+        },
+        {
+          "centerX": 48.33333206176758,
+          "centerY": 548.958251953125,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -28.920495986938477,
+          "gain": 0.5,
+          "index": 2,
+          "offset": -0.7333333492279053,
+          "pan": -0.7333333492279053,
+          "panText": "L 73%",
+          "plotMargins": {
+            "bottom": 6.791748046875,
+            "left": 34.08333206176758,
+            "right": 217.4166717529297,
+            "top": 11.708251953125
+          },
+          "radius": 4.25,
+          "tuningText": "-28.92 ct"
+        },
+        {
+          "centerX": 65.0,
+          "centerY": 547.6016235351562,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -12.960001945495605,
+          "gain": 0.5,
+          "index": 3,
+          "offset": -0.6000000238418579,
+          "pan": -0.6000000238418579,
+          "panText": "L 60%",
+          "plotMargins": {
+            "bottom": 8.14837646484375,
+            "left": 50.75,
+            "right": 200.75,
+            "top": 10.35162353515625
+          },
+          "radius": 4.25,
+          "tuningText": "-12.96 ct"
+        },
+        {
+          "centerX": 81.66666412353516,
+          "centerY": 546.9031372070312,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -4.742716312408447,
+          "gain": 0.5,
+          "index": 4,
+          "offset": -0.46666666865348816,
+          "pan": -0.46666666865348816,
+          "panText": "L 47%",
+          "plotMargins": {
+            "bottom": 8.84686279296875,
+            "left": 67.41666412353516,
+            "right": 184.08334350585938,
+            "top": 9.65313720703125
+          },
+          "radius": 4.25,
+          "tuningText": "-4.74 ct"
+        },
+        {
+          "centerX": 98.33332824707031,
+          "centerY": 546.6049194335938,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -1.2345679998397827,
+          "gain": 0.5,
+          "index": 5,
+          "offset": -0.3333333432674408,
+          "pan": -0.3333333432674408,
+          "panText": "L 33%",
+          "plotMargins": {
+            "bottom": 9.14508056640625,
+            "left": 84.08332824707031,
+            "right": 167.4166717529297,
+            "top": 9.35491943359375
+          },
+          "radius": 4.25,
+          "tuningText": "-1.23 ct"
+        },
+        {
+          "centerX": 115.0,
+          "centerY": 546.5136108398438,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -0.1600000113248825,
+          "gain": 0.5,
+          "index": 6,
+          "offset": -0.20000000298023224,
+          "pan": -0.20000000298023224,
+          "panText": "L 20%",
+          "plotMargins": {
+            "bottom": 9.23638916015625,
+            "left": 100.75,
+            "right": 150.75,
+            "top": 9.26361083984375
+          },
+          "radius": 4.25,
+          "tuningText": "-0.16 ct"
+        },
+        {
+          "centerX": 131.66665649414062,
+          "centerY": 546.5001831054688,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": -0.0019753091037273407,
+          "gain": 0.5,
+          "index": 7,
+          "offset": -0.06666667014360428,
+          "pan": -0.06666667014360428,
+          "panText": "L 7%",
+          "plotMargins": {
+            "bottom": 9.24981689453125,
+            "left": 117.41665649414062,
+            "right": 134.08334350585938,
+            "top": 9.25018310546875
+          },
+          "radius": 4.25,
+          "tuningText": "-0.00 ct"
+        },
+        {
+          "centerX": 148.33334350585938,
+          "centerY": 546.4998168945312,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0019753091037273407,
+          "gain": 0.5,
+          "index": 8,
+          "offset": 0.06666667014360428,
+          "pan": 0.06666667014360428,
+          "panText": "R 7%",
+          "plotMargins": {
+            "bottom": 9.25018310546875,
+            "left": 134.08334350585938,
+            "right": 117.41665649414062,
+            "top": 9.24981689453125
+          },
+          "radius": 4.25,
+          "tuningText": "+0.00 ct"
+        },
+        {
+          "centerX": 165.0,
+          "centerY": 546.4863891601562,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 0.1600000113248825,
+          "gain": 0.5,
+          "index": 9,
+          "offset": 0.20000000298023224,
+          "pan": 0.20000000298023224,
+          "panText": "R 20%",
+          "plotMargins": {
+            "bottom": 9.26361083984375,
+            "left": 150.75,
+            "right": 100.75,
+            "top": 9.23638916015625
+          },
+          "radius": 4.25,
+          "tuningText": "+0.16 ct"
+        },
+        {
+          "centerX": 181.6666717529297,
+          "centerY": 546.3950805664062,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 1.2345679998397827,
+          "gain": 0.5,
+          "index": 10,
+          "offset": 0.3333333432674408,
+          "pan": 0.3333333432674408,
+          "panText": "R 33%",
+          "plotMargins": {
+            "bottom": 9.35491943359375,
+            "left": 167.4166717529297,
+            "right": 84.08332824707031,
+            "top": 9.14508056640625
+          },
+          "radius": 4.25,
+          "tuningText": "+1.23 ct"
+        },
+        {
+          "centerX": 198.33334350585938,
+          "centerY": 546.0968627929688,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 4.742716312408447,
+          "gain": 0.5,
+          "index": 11,
+          "offset": 0.46666666865348816,
+          "pan": 0.46666666865348816,
+          "panText": "R 47%",
+          "plotMargins": {
+            "bottom": 9.65313720703125,
+            "left": 184.08334350585938,
+            "right": 67.41665649414062,
+            "top": 8.84686279296875
+          },
+          "radius": 4.25,
+          "tuningText": "+4.74 ct"
+        },
+        {
+          "centerX": 215.0,
+          "centerY": 545.3983764648438,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 12.960001945495605,
+          "gain": 0.5,
+          "index": 12,
+          "offset": 0.6000000238418579,
+          "pan": 0.6000000238418579,
+          "panText": "R 60%",
+          "plotMargins": {
+            "bottom": 10.35162353515625,
+            "left": 200.75,
+            "right": 50.75,
+            "top": 8.14837646484375
+          },
+          "radius": 4.25,
+          "tuningText": "+12.96 ct"
+        },
+        {
+          "centerX": 231.6666717529297,
+          "centerY": 544.041748046875,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 28.920495986938477,
+          "gain": 0.5,
+          "index": 13,
+          "offset": 0.7333333492279053,
+          "pan": 0.7333333492279053,
+          "panText": "R 73%",
+          "plotMargins": {
+            "bottom": 11.708251953125,
+            "left": 217.4166717529297,
+            "right": 34.08332824707031,
+            "top": 6.791748046875
+          },
+          "radius": 4.25,
+          "tuningText": "+28.92 ct"
+        },
+        {
+          "centerX": 248.3333282470703,
+          "centerY": 541.70458984375,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 56.41679000854492,
+          "gain": 0.5,
+          "index": 14,
+          "offset": 0.8666666746139526,
+          "pan": 0.8666666746139526,
+          "panText": "R 87%",
+          "plotMargins": {
+            "bottom": 14.04541015625,
+            "left": 234.0833282470703,
+            "right": 17.416671752929688,
+            "top": 4.45458984375
+          },
+          "radius": 4.25,
+          "tuningText": "+56.42 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 538.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 100.0,
+          "gain": 0.5,
+          "index": 15,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 17.75,
+            "left": 250.75,
+            "right": 0.75,
+            "top": 0.75
+          },
+          "radius": 4.25,
+          "tuningText": "+100.00 ct"
+        }
+      ],
+      "name": "unison16-fourth-curve",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        542.25,
+        550.75
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.26666666666666666,
+          "physical": 5.0,
+          "readout": "5"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 0.5,
+          "physical": 50.0,
+          "readout": "50.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 0.0,
+        "curve": 1.0,
+        "detune": 50.0,
+        "spread": 1.0,
+        "unison": 5.0
+      },
+      "laneCount": 5,
+      "laneCountText": "5 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 550.75,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -50.0,
+          "gain": 0.0,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 5.75,
+            "left": 1.5,
+            "right": 251.5,
+            "top": 14.25
+          },
+          "radius": 3.5,
+          "tuningText": "-50.00 ct"
+        },
+        {
+          "centerX": 77.5,
+          "centerY": 548.625,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -25.0,
+          "gain": 0.0,
+          "index": 1,
+          "offset": -0.5,
+          "pan": -0.5,
+          "panText": "L 50%",
+          "plotMargins": {
+            "bottom": 7.875,
+            "left": 64.0,
+            "right": 189.0,
+            "top": 12.125
+          },
+          "radius": 3.5,
+          "tuningText": "-25.00 ct"
+        },
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 1.0,
+          "index": 2,
+          "offset": 0.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 8.5,
+            "left": 125.0,
+            "right": 125.0,
+            "top": 8.5
+          },
+          "radius": 5.0,
+          "tuningText": "+0.00 ct"
+        },
+        {
+          "centerX": 202.5,
+          "centerY": 544.375,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 25.0,
+          "gain": 0.0,
+          "index": 3,
+          "offset": 0.5,
+          "pan": 0.5,
+          "panText": "R 50%",
+          "plotMargins": {
+            "bottom": 12.125,
+            "left": 189.0,
+            "right": 64.0,
+            "top": 7.875
+          },
+          "radius": 3.5,
+          "tuningText": "+25.00 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 542.25,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 50.0,
+          "gain": 0.0,
+          "index": 4,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 14.25,
+            "left": 251.5,
+            "right": 1.5,
+            "top": 5.75
+          },
+          "radius": 3.5,
+          "tuningText": "+50.00 ct"
+        }
+      ],
+      "name": "blend-zero",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        542.25,
+        550.75
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.26666666666666666,
+          "physical": 5.0,
+          "readout": "5"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 0.5,
+          "physical": 50.0,
+          "readout": "50.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "input": {
+        "blend": 1.0,
+        "curve": 1.0,
+        "detune": 50.0,
+        "spread": 1.0,
+        "unison": 5.0
+      },
+      "laneCount": 5,
+      "laneCountText": "5 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 550.75,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -50.0,
+          "gain": 1.0,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 4.25,
+            "left": 0.0,
+            "right": 250.0,
+            "top": 12.75
+          },
+          "radius": 5.0,
+          "tuningText": "-50.00 ct"
+        },
+        {
+          "centerX": 77.5,
+          "centerY": 548.625,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -25.0,
+          "gain": 1.0,
+          "index": 1,
+          "offset": -0.5,
+          "pan": -0.5,
+          "panText": "L 50%",
+          "plotMargins": {
+            "bottom": 6.375,
+            "left": 62.5,
+            "right": 187.5,
+            "top": 10.625
+          },
+          "radius": 5.0,
+          "tuningText": "-25.00 ct"
+        },
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 0.0,
+          "index": 2,
+          "offset": 0.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 10.0,
+            "left": 126.5,
+            "right": 126.5,
+            "top": 10.0
+          },
+          "radius": 3.5,
+          "tuningText": "+0.00 ct"
+        },
+        {
+          "centerX": 202.5,
+          "centerY": 544.375,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 25.0,
+          "gain": 1.0,
+          "index": 3,
+          "offset": 0.5,
+          "pan": 0.5,
+          "panText": "R 50%",
+          "plotMargins": {
+            "bottom": 10.625,
+            "left": 187.5,
+            "right": 62.5,
+            "top": 6.375
+          },
+          "radius": 5.0,
+          "tuningText": "+25.00 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 542.25,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 50.0,
+          "gain": 1.0,
+          "index": 4,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 12.75,
+            "left": 250.0,
+            "right": 0.0,
+            "top": 4.25
+          },
+          "radius": 5.0,
+          "tuningText": "+50.00 ct"
+        }
+      ],
+      "name": "blend-one",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        267.0,
+        545.0
+      ],
+      "centerYRange": [
+        210.0,
+        285.0
+      ],
+      "controlValues": [
+        {
+          "key": "osc1.unison",
+          "normalized": 0.2,
+          "physical": 4.0,
+          "readout": "4"
+        },
+        {
+          "key": "osc1.detune",
+          "normalized": 1.0,
+          "physical": 100.0,
+          "readout": "100.00 cents"
+        },
+        {
+          "key": "osc1.curve",
+          "normalized": 0.5,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.spread",
+          "normalized": 1.0,
+          "physical": 1.0,
+          "readout": "1.000"
+        },
+        {
+          "key": "osc1.blend",
+          "normalized": 0.5,
+          "physical": 0.5,
+          "readout": "0.500"
+        },
+        {
+          "key": "osc1.random",
+          "normalized": 0.0,
+          "physical": 0.0,
+          "readout": "0.000"
+        }
+      ],
+      "frame": {
+        "compact": false,
+        "height": 416.0,
+        "requiredHeight": 416.0,
+        "width": 560.0
+      },
+      "input": {
+        "blend": 0.5,
+        "curve": 1.0,
+        "detune": 100.0,
+        "spread": 1.0,
+        "unison": 4.0
+      },
+      "laneCount": 4,
+      "laneCountText": "4 lanes",
+      "lanes": [
+        {
+          "centerX": 267.0,
+          "centerY": 285.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -100.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 0.75,
+            "left": 0.75,
+            "right": 278.75,
+            "top": 75.75
+          },
+          "radius": 4.25,
+          "tuningText": "-100.00 ct"
+        },
+        {
+          "centerX": 359.6666564941406,
+          "centerY": 260.0,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": -33.333335876464844,
+          "gain": 0.5,
+          "index": 1,
+          "offset": -0.3333333432674408,
+          "pan": -0.3333333432674408,
+          "panText": "L 33%",
+          "plotMargins": {
+            "bottom": 25.75,
+            "left": 93.41665649414062,
+            "right": 186.08334350585938,
+            "top": 50.75
+          },
+          "radius": 4.25,
+          "tuningText": "-33.33 ct"
+        },
+        {
+          "centerX": 452.3333435058594,
+          "centerY": 235.0,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 33.333335876464844,
+          "gain": 0.5,
+          "index": 2,
+          "offset": 0.3333333432674408,
+          "pan": 0.3333333432674408,
+          "panText": "R 33%",
+          "plotMargins": {
+            "bottom": 50.75,
+            "left": 186.08334350585938,
+            "right": 93.41665649414062,
+            "top": 25.75
+          },
+          "radius": 4.25,
+          "tuningText": "+33.33 ct"
+        },
+        {
+          "centerX": 545.0,
+          "centerY": 210.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 100.0,
+          "gain": 0.5,
+          "index": 3,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 75.75,
+            "left": 278.75,
+            "right": 0.75,
+            "top": 0.75
+          },
+          "radius": 4.25,
+          "tuningText": "+100.00 ct"
+        }
+      ],
+      "name": "expanded-unison4",
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 290.0,
+        "height": 85.0,
+        "right": 550.0,
+        "width": 288.0,
+        "x": 262.0,
+        "y": 205.0
+      }
+    }
+  ],
+  "operatorIndependence": {
+    "distinctLaneCounts": [
+      4,
+      3
+    ],
+    "independentStatePreserved": true,
+    "osc1": {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        15.0,
+        265.0
+      ],
+      "centerYRange": [
+        538.0,
+        555.0
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "laneCount": 4,
+      "laneCountText": "4 lanes",
+      "lanes": [
+        {
+          "centerX": 15.0,
+          "centerY": 555.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -100.0,
+          "gain": 0.5,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -1.0,
+          "panText": "L 100%",
+          "plotMargins": {
+            "bottom": 0.75,
+            "left": 0.75,
+            "right": 250.75,
+            "top": 17.75
+          },
+          "radius": 4.25,
+          "tuningText": "-100.00 ct"
+        },
+        {
+          "centerX": 98.33332824707031,
+          "centerY": 549.3333129882812,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": -33.333335876464844,
+          "gain": 0.5,
+          "index": 1,
+          "offset": -0.3333333432674408,
+          "pan": -0.3333333432674408,
+          "panText": "L 33%",
+          "plotMargins": {
+            "bottom": 6.41668701171875,
+            "left": 84.08332824707031,
+            "right": 167.4166717529297,
+            "top": 12.08331298828125
+          },
+          "radius": 4.25,
+          "tuningText": "-33.33 ct"
+        },
+        {
+          "centerX": 181.6666717529297,
+          "centerY": 543.6666870117188,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 33.333335876464844,
+          "gain": 0.5,
+          "index": 2,
+          "offset": 0.3333333432674408,
+          "pan": 0.3333333432674408,
+          "panText": "R 33%",
+          "plotMargins": {
+            "bottom": 12.08331298828125,
+            "left": 167.4166717529297,
+            "right": 84.08332824707031,
+            "top": 6.41668701171875
+          },
+          "radius": 4.25,
+          "tuningText": "+33.33 ct"
+        },
+        {
+          "centerX": 265.0,
+          "centerY": 538.0,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 100.0,
+          "gain": 0.5,
+          "index": 3,
+          "offset": 1.0,
+          "pan": 1.0,
+          "panText": "R 100%",
+          "plotMargins": {
+            "bottom": 17.75,
+            "left": 250.75,
+            "right": 0.75,
+            "top": 0.75
+          },
+          "radius": 4.25,
+          "tuningText": "+100.00 ct"
+        }
+      ],
+      "operator": 1,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    },
+    "osc2": {
+      "allCirclesInsidePlot": true,
+      "axisText": "vertical ±100 ct · horizontal stereo spread",
+      "centerXRange": [
+        46.25,
+        233.75
+      ],
+      "centerYRange": [
+        542.25,
+        550.75
+      ],
+      "frame": {
+        "compact": true,
+        "height": 564.0,
+        "requiredHeight": 564.0,
+        "width": 280.0
+      },
+      "laneCount": 3,
+      "laneCountText": "3 lanes",
+      "lanes": [
+        {
+          "centerX": 46.25,
+          "centerY": 550.75,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": -50.0,
+          "gain": 0.25,
+          "index": 0,
+          "offset": -1.0,
+          "pan": -0.75,
+          "panText": "L 75%",
+          "plotMargins": {
+            "bottom": 5.375,
+            "left": 32.375,
+            "right": 219.875,
+            "top": 13.875
+          },
+          "radius": 3.875,
+          "tuningText": "-50.00 ct"
+        },
+        {
+          "centerX": 140.0,
+          "centerY": 546.5,
+          "centre": true,
+          "circleInsidePlot": true,
+          "detuneCents": 0.0,
+          "gain": 0.75,
+          "index": 1,
+          "offset": 0.0,
+          "pan": 0.0,
+          "panText": "centre",
+          "plotMargins": {
+            "bottom": 8.875,
+            "left": 125.375,
+            "right": 125.375,
+            "top": 8.875
+          },
+          "radius": 4.625,
+          "tuningText": "+0.00 ct"
+        },
+        {
+          "centerX": 233.75,
+          "centerY": 542.25,
+          "centre": false,
+          "circleInsidePlot": true,
+          "detuneCents": 50.0,
+          "gain": 0.25,
+          "index": 2,
+          "offset": 1.0,
+          "pan": 0.75,
+          "panText": "R 75%",
+          "plotMargins": {
+            "bottom": 13.875,
+            "left": 219.875,
+            "right": 32.375,
+            "top": 5.375
+          },
+          "radius": 3.875,
+          "tuningText": "+50.00 ct"
+        }
+      ],
+      "operator": 2,
+      "plotBounds": {
+        "bottom": 560.0,
+        "height": 27.0,
+        "right": 270.0,
+        "width": 260.0,
+        "x": 10.0,
+        "y": 533.0
+      }
+    }
+  },
+  "presentationLaw": "offset=(2*index+1-lanes)/max(lanes-1,1); detune=sign(offset)*abs(offset)^curve*(100*clamp(detune/100,0,1)); centre is index0 for lanes2 otherwise abs(integerOffset)<=1; gain=1 for one lane, 1-blend for centre lanes and blend otherwise; pan=offset*clamp(spread,0,1); stereoX=clamp((pan+1)/2,0,1); tuningY=clamp(0.5-detune/200,0,1); positive tuning moves upward in y-down coordinates; marker radius=3.5+gain*1.5",
+  "schema": 1,
+  "source": "canonical rizz-vm oscillator section presentation oracle; no DSP implementation and no UI join"
+}

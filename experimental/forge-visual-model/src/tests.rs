@@ -2600,3 +2600,153 @@ fn fw17_fixture_preserves_dual_oscillator_phase_sync_fidelity_limits() {
     );
     assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw18_fixture_preserves_pan_spread_unison_bounds() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw18-pan-spread-unison-bounds.json"
+    ))
+    .expect("valid FW18 fixture");
+    fn close(value: &serde_json::Value, expected: f64, tolerance: f64) {
+        assert!(
+            (value.as_f64().unwrap() - expected).abs() <= tolerance,
+            "{value} != {expected}"
+        );
+    }
+    fn case<'a>(fixture: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        fixture["measuredCases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    }
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["descriptorDomains"]["unison"]["minimum"], 1.0);
+    assert_eq!(fixture["descriptorDomains"]["unison"]["maximum"], 16.0);
+    assert_eq!(fixture["descriptorDomains"]["detune"]["maximum"], 100.0);
+    assert_eq!(fixture["descriptorDomains"]["curve"]["minimum"], 0.25);
+    assert_eq!(fixture["descriptorDomains"]["curve"]["maximum"], 4.0);
+    assert!(
+        fixture["presentationLaw"]
+            .as_str()
+            .unwrap()
+            .contains("positive tuning moves upward")
+    );
+
+    let geometry = fixture["geometryCases"].as_array().unwrap();
+    assert_eq!(geometry.len(), 6);
+    assert_eq!(geometry[0]["accepted"], false);
+    assert!(
+        geometry[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("at least 280")
+    );
+    assert_eq!(geometry[1]["accepted"], true);
+    assert_eq!(geometry[1]["compact"], true);
+    assert_eq!(geometry[1]["requiredHeight"], 564.0);
+    assert_eq!(geometry[1]["plotBounds"]["width"], 260.0);
+    assert_eq!(geometry[1]["plotBounds"]["height"], 27.0);
+    assert_eq!(geometry[2]["accepted"], false);
+    assert!(
+        geometry[2]["error"]
+            .as_str()
+            .unwrap()
+            .contains("at least 564")
+    );
+    assert_eq!(geometry[3]["compact"], true);
+    assert_eq!(geometry[3]["width"], 519.0);
+    assert_eq!(geometry[4]["compact"], false);
+    assert_eq!(geometry[4]["width"], 520.0);
+    assert_eq!(geometry[4]["requiredHeight"], 416.0);
+    assert_eq!(geometry[4]["plotBounds"]["height"], 85.0);
+
+    assert_eq!(
+        fixture["operatorIndependence"]["distinctLaneCounts"],
+        serde_json::json!([4, 3])
+    );
+    assert_eq!(
+        fixture["operatorIndependence"]["independentStatePreserved"],
+        true
+    );
+    assert_eq!(fixture["identicalSettingsLaneModelEquality"], true);
+
+    let default = case(&fixture, "default-unison1");
+    assert_eq!(default["laneCount"], 1);
+    assert_eq!(default["laneCountText"], "1 lane");
+    assert_eq!(default["centerXRange"], serde_json::json!([140.0, 140.0]));
+    assert_eq!(default["centerYRange"], serde_json::json!([546.5, 546.5]));
+    assert_eq!(default["lanes"][0]["detuneCents"], 0.0);
+    assert_eq!(default["lanes"][0]["pan"], 0.0);
+    assert_eq!(default["lanes"][0]["gain"], 1.0);
+    assert_eq!(default["lanes"][0]["radius"], 5.0);
+    assert_eq!(default["allCirclesInsidePlot"], true);
+
+    let two = case(&fixture, "unison2-endpoints");
+    assert_eq!(two["laneCount"], 2);
+    assert_eq!(two["centerXRange"], serde_json::json!([15.0, 265.0]));
+    assert_eq!(two["centerYRange"], serde_json::json!([538.0, 555.0]));
+    assert_eq!(two["lanes"][0]["detuneCents"], -100.0);
+    assert_eq!(two["lanes"][0]["pan"], -1.0);
+    assert_eq!(two["lanes"][0]["centre"], true);
+    assert_eq!(two["lanes"][1]["detuneCents"], 100.0);
+    assert_eq!(two["lanes"][1]["pan"], 1.0);
+    assert_eq!(two["lanes"][1]["centre"], false);
+    assert_eq!(two["lanes"][0]["panText"], "L 100%");
+    assert_eq!(two["lanes"][1]["panText"], "R 100%");
+    assert_eq!(two["lanes"][0]["tuningText"], "-100.00 ct");
+    assert_eq!(two["lanes"][1]["tuningText"], "+100.00 ct");
+
+    let flat = case(&fixture, "unison3-flat-center");
+    assert_eq!(flat["centerXRange"], serde_json::json!([140.0, 140.0]));
+    assert_eq!(flat["centerYRange"], serde_json::json!([546.5, 546.5]));
+    assert!(
+        flat["lanes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|lane| lane["panText"] == "centre")
+    );
+    assert_eq!(flat["lanes"][1]["centre"], true);
+
+    let four = case(&fixture, "unison4-full");
+    assert_eq!(four["laneCount"], 4);
+    close(&four["lanes"][1]["detuneCents"], -33.333335876464844, 1e-9);
+    close(&four["lanes"][1]["pan"], -0.3333333432674408, 1e-9);
+    assert_eq!(four["lanes"][1]["centre"], true);
+    assert_eq!(four["lanes"][2]["centre"], true);
+
+    let quarter = case(&fixture, "unison16-quarter-curve");
+    close(&quarter["lanes"][1]["detuneCents"], -96.4857177734375, 1e-9);
+    close(&quarter["lanes"][1]["pan"], -0.8666666746139526, 1e-9);
+    let fourth = case(&fixture, "unison16-fourth-curve");
+    close(&fourth["lanes"][1]["detuneCents"], -56.41679000854492, 1e-9);
+    assert!(
+        quarter["lanes"][1]["detuneCents"].as_f64().unwrap().abs()
+            > fourth["lanes"][1]["detuneCents"].as_f64().unwrap().abs()
+    );
+
+    let blend_zero = case(&fixture, "blend-zero");
+    assert_eq!(blend_zero["lanes"][0]["gain"], 0.0);
+    assert_eq!(blend_zero["lanes"][2]["gain"], 1.0);
+    assert_eq!(blend_zero["lanes"][0]["radius"], 3.5);
+    assert_eq!(blend_zero["lanes"][2]["radius"], 5.0);
+    let blend_one = case(&fixture, "blend-one");
+    assert_eq!(blend_one["lanes"][0]["gain"], 1.0);
+    assert_eq!(blend_one["lanes"][2]["gain"], 0.0);
+
+    let expanded = case(&fixture, "expanded-unison4");
+    assert_eq!(expanded["frame"]["compact"], false);
+    assert_eq!(expanded["plotBounds"]["x"], 262.0);
+    assert_eq!(expanded["centerXRange"], serde_json::json!([267.0, 545.0]));
+    assert_eq!(expanded["centerYRange"], serde_json::json!([210.0, 285.0]));
+    assert!(
+        fixture["measuredCases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["allCirclesInsidePlot"] == true)
+    );
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 6);
+}
