@@ -5234,9 +5234,10 @@ fn uiw43_dirty_draft_blocks_commit_not_audition() {
         s.patterns[0].revision += 1;
     });
     rt.frame(0.016);
-    // Exact reason renders on an inert commit control — no button handlers.
-    assert!(rt.find("wui-pattern-pat-commit-blocked").is_some(), "blocked commit control");
-    assert!(rt.find("wui-pattern-pat-commit").is_none(), "active commit button unmounted");
+    // Exact reason renders on the commit control — same semantic identity
+    // (UIW56), inert while blocked.
+    assert!(rt.find("wui-pattern-pat-commit").is_some(), "commit control keeps stable identity");
+    assert!(rt.find("wui-pattern-pat-commit-blocked").is_none(), "no morph replacement element");
     let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     assert!(labels.iter().any(|l| l == "Commit — unavailable: draft is dirty against changed target clip"), "exact reason: {:?}", labels.iter().filter(|l| l.contains("Commit")).collect::<Vec<_>>());
     // Commit refuses through the reducer too — belt and braces.
@@ -6114,4 +6115,90 @@ fn uiw55_confirm_same_guard() {
     ct_reduce(&mut rt.state, CreateTrackAction::Open { strip: "ct".into() });
     let stale = ct_reduce(&mut rt.state, CreateTrackAction::Confirm { strip: "ct".into(), revision: rev, invocation: inv1 });
     assert!(stale.is_empty(), "stale-invocation confirm refused");
+}
+
+// ---------------------------------------------------------------------
+// UIW56: preview invalidation, blocked-reason retry, stable commit identity.
+
+#[test]
+fn uiw56_commit_identity_stable_across_block_transitions() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Unblocked: commit button present with stable key and button role.
+    let (role1, _) = {
+        let els = rt.elements();
+        let el1 = els.iter().find(|e| e.key.as_deref() == Some("wui-pattern-pat-commit")).expect("commit unblocked");
+        (el1.role, el1.label.clone())
+    };
+    assert_eq!(role1, "button", "unblocked commit is a button");
+    // Block it.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = Some("draft dirty against changed clip".into());
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    let (role2, label) = {
+        let els = rt.elements();
+        let el2 = els.iter().find(|e| e.key.as_deref() == Some("wui-pattern-pat-commit")).expect("commit still mounted when blocked — identity never switches");
+        (el2.role, el2.label.clone().unwrap_or_default())
+    };
+    assert_eq!(role2, "button", "blocked commit is STILL a button — same semantic identity");
+    assert!(label.contains("unavailable: draft dirty against changed clip"), "accessible name carries exact reason: {label}");
+    // No legacy replacement element.
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("wui-pattern-pat-commit-blocked")), "no morph replacement element");
+}
+
+#[test]
+fn uiw56_retry_after_unblock_commits_and_draft_retained() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let hits_before = rt.state.patterns[0].hits.clone();
+    // Blocked: commit emits nothing.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = Some("dirty".into());
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    let before = rt.state.log.len();
+    rt.click("wui-pattern-pat-commit");
+    rt.frame(0.016);
+    assert!(!rt.state.log[before..].iter().any(|l| l.contains("Commit")), "blocked commit emits nothing");
+    // Host clears the reason — retry succeeds, draft untouched.
+    rt.update(|s, _tx| {
+        s.patterns[0].commit_block_reason = None;
+        s.patterns[0].revision += 1;
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    let before2 = rt.state.log.len();
+    rt.click("wui-pattern-pat-commit");
+    rt.frame(0.016);
+    assert!(rt.state.log[before2..].iter().any(|l| l.contains("CommitPattern")), "retry after unblock emits commit: {:?}", &rt.state.log[before2..]);
+    assert_eq!(rt.state.patterns[0].hits, hits_before, "draft never lost through block/retry cycle");
+}
+
+#[test]
+fn uiw56_preview_carries_rendered_generation() {
+    // Preview invalidation: the intent is bound to the generation displayed
+    // at render time — a draft mutation invalidates any earlier request.
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let rev0 = rt.state.patterns[0].revision;
+    let before = rt.state.log.len();
+    rt.click("wui-pattern-pat-preview");
+    rt.frame(0.016);
+    let intent = rt.state.log[before..].iter().find(|l| l.contains("PreviewPattern")).cloned().expect("preview emitted");
+    assert!(intent.contains(&format!("revision: {rev0}")), "preview carries the displayed generation: {intent}");
+    // Mutate the draft — the next preview must carry the NEW generation.
+    rt.update(|s, _tx| { s.patterns[0].hits[0] = !s.patterns[0].hits[0]; s.patterns[0].revision += 1; });
+    rt.frame(0.016);
+    rt.settle_all();
+    let rev1 = rt.state.patterns[0].revision;
+    assert_ne!(rev0, rev1);
+    let before2 = rt.state.log.len();
+    rt.click("wui-pattern-pat-preview");
+    rt.frame(0.016);
+    let intent2 = rt.state.log[before2..].iter().find(|l| l.contains("PreviewPattern")).cloned().expect("second preview emitted");
+    assert!(intent2.contains(&format!("revision: {rev1}")), "post-mutation preview carries the new generation — stale preview invalidated: {intent2}");
 }
