@@ -1,16 +1,23 @@
 use super::*;
+use std::{io::Write, path::PathBuf};
 
 struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!(
-            "grain-print-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        ));
+        let path = std::env::temp_dir().join(format!("grain-print-{}", MediaId::new()));
         fs::create_dir(&path)?;
-        Ok(Self(path))
+        let folder = Self(rizz_persist::paths::canonical_path(&path)?);
+        fs::write(folder.project(), b"saved project")?;
+        Ok(folder)
+    }
+
+    fn project(&self) -> PathBuf {
+        self.0.join("Project.rizz")
+    }
+
+    fn media(&self, owner: ProjectId) -> PathBuf {
+        self.0.join(format!("Rune Media {owner}"))
     }
 }
 
@@ -57,11 +64,19 @@ fn exact_stereo_phrase_matches_direct_unsliced_performance() -> Result<()> {
             velocity: 0.75,
         },
     ];
-    let path = write(voice(0.5)?, RATE, &notes, &folder.0)?;
-    let repeat = write(voice(0.5)?, RATE, &notes, &folder.0)?;
+    let owner = ProjectId::new();
+    let path = write(voice(0.5)?, RATE, &notes, &folder.project(), owner)?
+        .import_path()?
+        .to_owned();
+    let repeat = write(voice(0.5)?, RATE, &notes, &folder.project(), owner)?
+        .import_path()?
+        .to_owned();
     assert_ne!(path, repeat);
+    assert_eq!(path.parent(), Some(folder.media(owner).as_path()));
+    assert_eq!(repeat.parent(), path.parent());
     assert_eq!(fs::read(&path)?, fs::read(&repeat)?);
-    assert_eq!(fs::read_dir(&folder.0)?.count(), 2);
+    assert_eq!(fs::read_dir(&folder.0)?.count(), 2); // project and owner folder
+    assert_eq!(fs::read_dir(folder.media(owner))?.count(), 3); // marker and two WAVs
     let mut wav = hound::WavReader::open(path)?;
     let spec = wav.spec();
     assert_eq!(spec.sample_format, hound::SampleFormat::Float);
@@ -135,28 +150,82 @@ fn invalid_windows_or_notes_fail_before_render() {
 }
 
 #[test]
-fn silent_clipped_and_mismatched_prints_leave_no_files() -> Result<()> {
+fn silent_clipped_and_mismatched_prints_leave_no_audio_or_scratch() -> Result<()> {
     let folder = Folder::new()?;
+    let owner = ProjectId::new();
+    let project = folder.project();
     for level in [0., 3.] {
-        assert!(write(voice(level)?, RATE, &[NOTE], &folder.0).is_err());
+        assert!(write(voice(level)?, RATE, &[NOTE], &project, owner).is_err());
     }
-    assert!(write(voice(0.1)?, 44_100, &[NOTE], &folder.0).is_err());
-    assert_eq!(fs::read_dir(&folder.0)?.count(), 0);
+    assert!(write(voice(0.1)?, 44_100, &[NOTE], &project, owner).is_err());
+    assert_eq!(fs::read_dir(folder.media(owner))?.count(), 1);
     Ok(())
 }
 
 #[test]
 fn occupied_public_name_is_never_replaced() -> Result<()> {
     let folder = Folder::new()?;
-    let existing = folder.0.join("Grain collision-0.wav");
+    let owner = ProjectId::new();
+    let mut dest = Destination::new(&folder.project(), owner, "Grain collision-0.wav")?;
+    let existing = folder.media(owner).join("Grain collision-0.wav");
     fs::write(&existing, b"existing audio")?;
-    let stage = Stage(folder.0.join("stage.tmp"));
-    fs::write(&stage.0, b"new audio")?;
-    let path = publish(&stage, &folder.0, "collision")?;
+    let (stage, mut writer) = dest.scratch()?;
+    writer.write_all(b"new audio")?;
+    drop(writer);
+    publish(&stage, &mut dest, "collision")?;
+    let path = PathBuf::from(dest.absolute()?);
     drop(stage);
     assert_ne!(path, existing);
     assert_eq!(fs::read(existing)?, b"existing audio");
     assert_eq!(fs::read(path)?, b"new audio");
-    assert_eq!(fs::read_dir(&folder.0)?.count(), 2);
+    assert_eq!(fs::read_dir(folder.media(owner))?.count(), 3);
+    Ok(())
+}
+
+#[test]
+fn missing_project_and_occupied_family_directory_fail_closed() -> Result<()> {
+    let folder = Folder::new()?;
+    let owner = ProjectId::new();
+    assert!(
+        write(
+            voice(0.5)?,
+            RATE,
+            &[NOTE],
+            &folder.0.join("Absent.rizz"),
+            owner
+        )
+        .is_err()
+    );
+    let occupied = folder.media(owner);
+    fs::write(&occupied, b"reserved")?;
+    assert!(write(voice(0.5)?, RATE, &[NOTE], &folder.project(), owner).is_err());
+    assert_eq!(fs::read(occupied)?, b"reserved");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_folder_and_swapped_print_are_rejected_even_with_identical_bytes() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let folder = Folder::new()?;
+    let owner = ProjectId::new();
+    let dir = folder.media(owner);
+    let external = Folder::new()?;
+    symlink(&external.0, &dir)?;
+    assert!(write(voice(0.5)?, RATE, &[NOTE], &folder.project(), owner).is_err());
+    assert_eq!(fs::read_dir(&external.0)?.count(), 1);
+    fs::remove_file(&dir)?;
+    let printed = write(voice(0.5)?, RATE, &[NOTE], &folder.project(), owner)?;
+    let path = printed.import_path()?.to_owned();
+    let original = external.0.join("Original.wav");
+    fs::rename(&path, &original)?;
+    fs::copy(&original, &path)?;
+    assert!(printed.import_path().is_err());
+    fs::remove_file(&path)?;
+    symlink(&original, &path)?;
+    assert!(printed.import_path().is_err());
+    drop(printed);
+    assert!(path.is_symlink());
+    assert!(original.is_file());
     Ok(())
 }

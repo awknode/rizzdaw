@@ -1,12 +1,14 @@
 //! Worker-only dry phrase printing. Render one continuous cloud, including
 //! leading rests and the final gate release. The caller owns the published path.
 use super::GrainVoice;
+use crate::controller::generated::{Destination, Scratch, regular};
 use anyhow::{Context, Result, bail, ensure};
+use rizz_core::{MediaId, ProjectId};
 use std::{
     fs::{self, File},
     io::{BufWriter, ErrorKind},
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    path::Path,
+    time::SystemTime,
 };
 
 /// Half-open output-frame offsets from phrase zero, velocity in (0, 1].
@@ -130,30 +132,52 @@ fn render(mut voice: GrainVoice, rate: u32, edges: &[Edge], file: File) -> Resul
     Ok(())
 }
 
-struct Stage(PathBuf);
+/// Keep the original file and directory pinned until Studio hands the ordinary
+/// project path to the browser. Neither handle grants permission to unlink it.
+pub struct Published {
+    dest: Destination,
+    pin: File,
+    length: u64,
+    modified: SystemTime,
+}
 
-impl Drop for Stage {
-    fn drop(&mut self) {
-        // Never unlink the public name: it may no longer belong to us.
-        let _ = fs::remove_file(&self.0);
+impl Published {
+    pub fn import_path(&self) -> Result<&Path> {
+        self.dest.check()?;
+        let path = Path::new(self.dest.absolute()?);
+        Scratch::verify_file(&self.pin, path).context("Grain WAV replaced · import skipped")?;
+        let meta = self.pin.metadata()?;
+        ensure!(
+            meta.len() == self.length && meta.modified()? == self.modified,
+            "Grain WAV changed · import skipped"
+        );
+        Ok(path)
     }
 }
 
-fn publish(stage: &Stage, dir: &Path, stem: &str) -> Result<PathBuf> {
+fn publish(stage: &Scratch, dest: &mut Destination, stem: &str) -> Result<()> {
     for suffix in 0..64 {
-        let target = dir.join(format!("Grain {stem}-{suffix}.wav"));
-        match fs::hard_link(&stage.0, &target) {
-            Ok(()) => return Ok(target),
+        dest.set_name(&format!("Grain {stem}-{suffix}.wav"))?;
+        dest.check()?;
+        stage.verify()?;
+        match fs::hard_link(&stage.path, dest.io_path()) {
+            Ok(()) => return stage.verify_at(dest.io_path()),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).context("Publishing grain print beside project"),
+            Err(e) => return Err(e).context("Publishing grain print in project media"),
         }
     }
     bail!("Grain print names occupied")
 }
 
-/// Consume a freshly prepared voice at its output rate. The directory must
-/// already exist and support same-filesystem hard links (atomic no-replace).
-pub fn write(voice: GrainVoice, rate: u32, notes: &[Note], dir: &Path) -> Result<PathBuf> {
+/// Consume a freshly prepared voice at its output rate, using the saved
+/// project path and the same document identity as the verified source crop.
+pub fn write(
+    voice: GrainVoice,
+    rate: u32,
+    notes: &[Note],
+    project: &Path,
+    owner: ProjectId,
+) -> Result<Published> {
     let edges = schedule(rate, notes)?;
     // The voice stores rounded ramp lengths, not a recoverable exact clock.
     ensure!(
@@ -165,22 +189,26 @@ pub fn write(voice: GrainVoice, rate: u32, notes: &[Note], dir: &Path) -> Result
         voice.keys == 0 && voice.idle(),
         "Prepare a fresh grain voice before printing"
     );
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let stem = format!("{}-{now}", std::process::id());
-    // The clock only suggests a name. Exclusive creation and linking decide
-    // ownership, including on filesystems with coarse timestamp resolution.
-    for suffix in 0..64 {
-        let path = dir.join(format!(".rune-grain-{stem}-{suffix}.tmp"));
-        let file = match File::create_new(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).context("Staging grain print beside project"),
-        };
-        let stage = Stage(path);
-        render(voice, rate, &edges, file)?;
-        return publish(&stage, dir, &stem);
-    }
-    bail!("Grain staging names occupied")
+    ensure!(
+        fs::symlink_metadata(project).is_ok_and(|m| regular(&m)),
+        "Save the project before printing"
+    );
+    let stem = MediaId::new().to_string();
+    let mut dest = Destination::new(project, owner, &format!("Grain {stem}-0.wav"))?;
+    let (stage, file) = dest.scratch()?;
+    let pin = file.try_clone()?;
+    render(voice, rate, &edges, file)?;
+    let meta = pin.metadata()?;
+    publish(&stage, &mut dest, &stem)?;
+    drop(stage);
+    let published = Published {
+        dest,
+        pin,
+        length: meta.len(),
+        modified: meta.modified()?,
+    };
+    published.import_path()?;
+    Ok(published)
 }
 
 #[cfg(test)]

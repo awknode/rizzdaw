@@ -14,8 +14,7 @@ use rizzdaw_rune::controller::{
 };
 use rune::{El, TextEdit, Tx, col, row, text, text_input};
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -65,7 +64,7 @@ struct Job {
 
 enum Output {
     Prepared(Box<GrainVoice>),
-    Printed(PathBuf, i64),
+    Printed(print::Published, i64),
 }
 
 fn monitor_free(s: &Studio) -> bool {
@@ -109,29 +108,6 @@ fn prepare(
         "Invalid grain controls"
     );
     Ok(voice)
-}
-
-fn print_dir(path: &Path) -> Result<PathBuf> {
-    ensure!(path.is_file(), "Save the project before printing");
-    let parent = path.parent().context("Missing project folder")?;
-    let dir = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    }
-    .canonicalize()?
-    .join("Grain Prints");
-    match fs::create_dir(&dir) {
-        Ok(()) => (),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            ensure!(
-                fs::symlink_metadata(&dir)?.is_dir() && dir.canonicalize()? == dir,
-                "Grain Prints must be a local project folder"
-            );
-        }
-        Err(e) => return Err(e.into()),
-    }
-    Ok(dir)
 }
 
 // Each token lasts one beat. Quantize absolute edges so fractional frames per
@@ -227,7 +203,7 @@ fn start(s: &mut Studio, revision: u64, printing: bool) -> Result<()> {
             let voice = prepare(&doc, &source, &path, rate, position, spray)?;
             if let Some((notes, tick)) = phrase {
                 // write publishes a unique, no-replace name via an exclusive link.
-                let file = print::write(voice, rate, &notes, &print_dir(&path)?)?;
+                let file = print::write(voice, rate, &notes, &path, doc.meta().id)?;
                 Ok(Output::Printed(file, tick))
             } else {
                 Ok(Output::Prepared(Box::new(voice)))
@@ -251,7 +227,7 @@ fn finish(s: &mut Studio, job: Job) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("Grain worker stopped"))?;
     if !stamp.current(s) {
         if matches!(output, Ok(Output::Printed(..))) && stamp.selection.session == s.session_id {
-            s.notice = "Grain WAV kept in Grain Prints · target changed, import skipped".into();
+            s.notice = "Grain WAV saved in Rune Media · target changed, import skipped".into();
         }
         return Ok(());
     }
@@ -262,10 +238,12 @@ fn finish(s: &mut Studio, job: Job) -> Result<()> {
             s.song.ctl.install_grain_preview(voice, stamp.rate)?;
             s.grain_panel.instrument.ready = Some(stamp);
         }
-        Output::Printed(path, tick) => {
-            browser::start_file_import(s, &path, None, tick, browser::ImportDestination::Arrange);
-            s.grain_panel.instrument.message =
-                "WAV saved in Grain Prints · see import status".into();
+        Output::Printed(file, tick) => {
+            let path = file
+                .import_path()
+                .context("Grain WAV unavailable · import skipped")?;
+            browser::start_file_import(s, path, None, tick, browser::ImportDestination::Arrange);
+            s.grain_panel.instrument.message = "WAV saved in Rune Media · see import status".into();
         }
     }
     Ok(())
@@ -434,7 +412,7 @@ pub(super) fn view(s: &Studio, t: Tokens, width: f32, revision: u64) -> El {
     let print = button(t, "grain-print", "Print WAV", "Save WAV and import at the playhead on a new track", 102., move |s| {
         if let Err(err) = start(s, revision, true) { report(s, err); }
     }).press_on_return().disabled(state.busy() || editing || state.phrase.text.trim().is_empty())
-        .help("Prints a fresh dry cloud in Grain Prints beside the saved project. Up to 64 beats or 30 s; stops after the last note's release. The WAV remains if import is cancelled.");
+        .help("Prints a fresh dry cloud in the project's Rune Media folder. Up to 64 beats or 30 s; stops after the last note's release. The WAV remains if import is cancelled.");
     let hint = |v: &'static str| text(v).font(CAPTION).color(t.secondary);
     col()
         .key("grain-instrument")

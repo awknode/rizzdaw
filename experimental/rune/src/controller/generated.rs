@@ -76,7 +76,7 @@ impl Destination {
         Self::open(root, owner, name, false)
     }
 
-    fn open(root: &Path, owner: ProjectId, name: &str, create: bool) -> Result<Self> {
+    fn validate_name(name: &str) -> Result<()> {
         let stem = name
             .strip_suffix(".wav")
             .context("Expected generated WAV")?;
@@ -87,6 +87,20 @@ impl Destination {
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b' ')),
             "Invalid generated media name"
         );
+        Ok(())
+    }
+
+    /// Retry a no-replace collision without reopening the directory by name.
+    #[cfg(feature = "manifold-experimental")]
+    pub(super) fn set_name(&mut self, name: &str) -> Result<()> {
+        Self::validate_name(name)?;
+        self.path.set_file_name(name);
+        self.io.set_file_name(name);
+        Ok(())
+    }
+
+    fn open(root: &Path, owner: ProjectId, name: &str, create: bool) -> Result<Self> {
+        Self::validate_name(name)?;
         let dir = root.join(folder_name(owner));
         let mut created = false;
         if create {
@@ -254,8 +268,12 @@ impl Scratch {
     }
 
     pub(super) fn verify_at(&self, path: &Path) -> Result<()> {
+        Self::verify_file(&self.pin, path)
+    }
+
+    pub(super) fn verify_file(pin: &File, path: &Path) -> Result<()> {
         let current = fs::symlink_metadata(path)?;
-        let original = self.pin.metadata()?;
+        let original = pin.metadata()?;
         ensure!(regular(&current), "Unsafe generated audio stage");
         #[cfg(unix)]
         {
