@@ -1,0 +1,1046 @@
+{
+  "schema": 1,
+  "assignment": "FW253-264",
+  "acceptedGrid": "D minor, 108 BPM, 4/4, 8-bar phrases Dm-Bb-F-C twice, turnaround A7",
+  "cli": {
+    "commit": "b69ce251d5c3d65bd0e4a32b2345f06934e41803",
+    "binarySha256": "26e53d1a4bd8b577221239e53956f7087240c2c010235fec71dd3867749b7cc8",
+    "actionsSchemaSha256": "133bf97c4fb08d077ece1bc7076e54ac723ccbdf919fa0a81deafa3a5a3f2bd2"
+  },
+  "chain": {
+    "invocations": 52,
+    "exitZero": 52,
+    "nonzero": 0,
+    "sequence": "blank; foundation a/b/c; five note layers; dry validate/inspect/render; transitions; variation validate/inspect; inverse validate/inspect; orchestration; intro-release-ending shape; final validate/inspect/render/repeat; four fallback branches each validated/inspected/rendered"
+  },
+  "projects": {
+    "sha256": {
+      "dry": "32ac64b33488d9701a285910e5e2dcff8d41cb726d18dc11712fafc317124e69",
+      "transitioned": "c74c51c0dfd3d19f5846bf2ac96bef85265b344f8fd1108a3889743fa4327429",
+      "variation": "83bebad45bb030cf2195c868366432a1295b734e5347f4b5823c18631303e8c7",
+      "inverse": "c74c51c0dfd3d19f5846bf2ac96bef85265b344f8fd1108a3889743fa4327429",
+      "final": "1afb363387190c9f8b91946c5400d27000b4cbb629442873ba30b47db906a9d4",
+      "sparse": "915ebb9ff00a3ce473697c37f3009e31b73e7c826b863d61975b2fb769b0ed80",
+      "alt": "88f938416c8ad74054aa65c20c5aa49261ae6e622cf92151679f338536ae3205",
+      "octave": "bb05632e63683d743280812c3923f498fa594644dcd041053a389b715cf6f6e9",
+      "lowpoly": "536ddf86fd9871317c25de7dc793ef74d702edc2c7b83c46f81bfa5fb460ac7a"
+    },
+    "revision": {
+      "dry": "53f1316ea5be2a5400830de2193f9141d2140b926a5cdeaf1dd189768ff606a1",
+      "transitioned": "not independently inspected; inverse project equality compares file bytes directly",
+      "variation": "2dd3e16515522c63344511a5165d7f4d49c4618da6443677268dd98f30cbefde",
+      "inverse": "263fc2e23311a40f307c5ed0a247fcae5a93a914097673fd7ea65238269049eb",
+      "final": "1465f2938638874ed952d6b1fe1f58650aa0c0175290124f2541a06ec2229770",
+      "sparse": "f6624445c74fbee000db80b9e25f737e182d138952257ca1f9361f75ecaa5fd5",
+      "alt": "dd3592a399995e315e1001b468e466733feb50051103fb10eeea0ef73e8a6751",
+      "octave": "f849a4f248d4c600479c2144c2c0a3b77d5275e4e6408dd0a38a0112c76768ec",
+      "lowpoly": "0d13a6a66a307a5c35e27f894c21cb6022d05208c2954ad57e36773681e9ed10"
+    },
+    "noteCounts": {
+      "dry": 473,
+      "variation": 473,
+      "inverse": 473,
+      "final": 473,
+      "sparse": 102,
+      "alt": 465,
+      "octave": 473,
+      "lowpoly": 473
+    },
+    "perVoiceDryCounts": {
+      "Keys": 90,
+      "Pad": 59,
+      "Bass": 44,
+      "Mallet": 23,
+      "Lead": 58,
+      "Percussion": 199
+    },
+    "dryKeyRanges": {
+      "Keys": [
+        57,
+        72
+      ],
+      "Pad": [
+        45,
+        60
+      ],
+      "Bass": [
+        26,
+        43
+      ],
+      "Mallet": [
+        72,
+        81
+      ],
+      "Lead": [
+        67,
+        79
+      ],
+      "Percussion": [
+        36,
+        53
+      ]
+    },
+    "inverseProjectEqualsTransitioned": true,
+    "inverseNoteRowsEqualDry": true
+  },
+  "production": {
+    "bars": 20,
+    "ticks": 76800,
+    "structure": [
+      "intro bars1-2",
+      "phrase A bars3-10",
+      "phrase B bars11-18",
+      "turnaround bar19 A7",
+      "release-ending bar20 Dm"
+    ],
+    "variationMeasurements": [
+      {
+        "voice": "Lead",
+        "rows": 16,
+        "velocityDeltas": [
+          6
+        ],
+        "durationPairs": [
+          [
+            420,
+            210
+          ],
+          [
+            500,
+            250
+          ],
+          [
+            520,
+            260
+          ],
+          [
+            600,
+            300
+          ],
+          [
+            620,
+            310
+          ]
+        ],
+        "allDurationsHalved": true,
+        "inverseExactRows": true
+      },
+      {
+        "voice": "Keys",
+        "rows": 20,
+        "velocityDeltas": [
+          6
+        ],
+        "durationPairs": [
+          [
+            280,
+            140
+          ]
+        ],
+        "allDurationsHalved": true,
+        "inverseExactRows": true
+      }
+    ],
+    "deliberateRests": "Lead is absent from intro bars1-2 and has planned spaces inside phrase-A call/response; ending percussion stops after the opening cadence.",
+    "handoffStudies": [
+      "exposed tails",
+      "offbeat pickups",
+      "inversion response",
+      "attack contrast",
+      "shared timbre changes",
+      "register"
+    ]
+  },
+  "renderEvidence": {
+    "dry": {
+      "sha256": "578965bf4c0751dfe4a795709decf68ce2e628c1dbe3c149affdeb30c18062fc",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.08552948385477066,
+          "rms": 0.017353818810430507
+        },
+        "right": {
+          "peak": 0.0922314003109932,
+          "rms": 0.01737926167538454
+        },
+        "mid": {
+          "peak": 0.08696358278393745,
+          "rms": 0.017158234312071724
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.034294549375772476,
+            "rms": 0.008473843969690283
+          },
+          "right": {
+            "peak": 0.03360115736722946,
+            "rms": 0.008508192841032594
+          },
+          "mid": {
+            "peak": 0.03379475511610508,
+            "rms": 0.008298549035420471
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.08136850595474243,
+            "rms": 0.017136625674411717
+          },
+          "right": {
+            "peak": 0.07988643646240234,
+            "rms": 0.017161197844003977
+          },
+          "mid": {
+            "peak": 0.08013594523072243,
+            "rms": 0.016955689935218926
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.0829070433974266,
+            "rms": 0.019644208753568402
+          },
+          "right": {
+            "peak": 0.0850524976849556,
+            "rms": 0.01968572605368306
+          },
+          "mid": {
+            "peak": 0.0839797705411911,
+            "rms": 0.019446612288737314
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.08552948385477066,
+            "rms": 0.01985726402776901
+          },
+          "right": {
+            "peak": 0.0922314003109932,
+            "rms": 0.019807562744785106
+          },
+          "mid": {
+            "peak": 0.08696358278393745,
+            "rms": 0.019537912279814034
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.0841151773929596,
+            "rms": 0.018227630705138255
+          },
+          "right": {
+            "peak": 0.08398078382015228,
+            "rms": 0.018194164416079225
+          },
+          "mid": {
+            "peak": 0.08244267851114273,
+            "rms": 0.017949594627386226
+          }
+        }
+      }
+    },
+    "final": {
+      "sha256": "5fa077e0c4744c8616cb544587fc98c63550faead3adc5fdef9f0617d7ea1df9",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.10277693718671799,
+          "rms": 0.01849022376266402
+        },
+        "right": {
+          "peak": 0.0976841002702713,
+          "rms": 0.018268462649904636
+        },
+        "mid": {
+          "peak": 0.09541953727602959,
+          "rms": 0.018153182387674285
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.03143236041069031,
+            "rms": 0.00825417355130514
+          },
+          "right": {
+            "peak": 0.034766171127557755,
+            "rms": 0.008273570570058068
+          },
+          "mid": {
+            "peak": 0.0321219339966774,
+            "rms": 0.008069399491843422
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.08309972286224365,
+            "rms": 0.018212193337194486
+          },
+          "right": {
+            "peak": 0.07710125297307968,
+            "rms": 0.01812843492672189
+          },
+          "mid": {
+            "peak": 0.07629361748695374,
+            "rms": 0.01793972335105654
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.10277693718671799,
+            "rms": 0.021547707471532413
+          },
+          "right": {
+            "peak": 0.0976841002702713,
+            "rms": 0.021182762520768523
+          },
+          "mid": {
+            "peak": 0.09541953727602959,
+            "rms": 0.021114123697642106
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.0886102095246315,
+            "rms": 0.020856394093640124
+          },
+          "right": {
+            "peak": 0.09689507633447647,
+            "rms": 0.020283699671872442
+          },
+          "mid": {
+            "peak": 0.09275264292955399,
+            "rms": 0.02023423336889381
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.07462349534034729,
+            "rms": 0.015504247374497333
+          },
+          "right": {
+            "peak": 0.07422091066837311,
+            "rms": 0.015531374735704108
+          },
+          "mid": {
+            "peak": 0.0744222030043602,
+            "rms": 0.01547325878078417
+          }
+        }
+      }
+    },
+    "finalrepeat": {
+      "sha256": "5fa077e0c4744c8616cb544587fc98c63550faead3adc5fdef9f0617d7ea1df9",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.10277693718671799,
+          "rms": 0.01849022376266402
+        },
+        "right": {
+          "peak": 0.0976841002702713,
+          "rms": 0.018268462649904636
+        },
+        "mid": {
+          "peak": 0.09541953727602959,
+          "rms": 0.018153182387674285
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.03143236041069031,
+            "rms": 0.00825417355130514
+          },
+          "right": {
+            "peak": 0.034766171127557755,
+            "rms": 0.008273570570058068
+          },
+          "mid": {
+            "peak": 0.0321219339966774,
+            "rms": 0.008069399491843422
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.08309972286224365,
+            "rms": 0.018212193337194486
+          },
+          "right": {
+            "peak": 0.07710125297307968,
+            "rms": 0.01812843492672189
+          },
+          "mid": {
+            "peak": 0.07629361748695374,
+            "rms": 0.01793972335105654
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.10277693718671799,
+            "rms": 0.021547707471532413
+          },
+          "right": {
+            "peak": 0.0976841002702713,
+            "rms": 0.021182762520768523
+          },
+          "mid": {
+            "peak": 0.09541953727602959,
+            "rms": 0.021114123697642106
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.0886102095246315,
+            "rms": 0.020856394093640124
+          },
+          "right": {
+            "peak": 0.09689507633447647,
+            "rms": 0.020283699671872442
+          },
+          "mid": {
+            "peak": 0.09275264292955399,
+            "rms": 0.02023423336889381
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.07462349534034729,
+            "rms": 0.015504247374497333
+          },
+          "right": {
+            "peak": 0.07422091066837311,
+            "rms": 0.015531374735704108
+          },
+          "mid": {
+            "peak": 0.0744222030043602,
+            "rms": 0.01547325878078417
+          }
+        }
+      }
+    },
+    "sparse": {
+      "sha256": "81c1245d1b2dc326768fdeca29a9de570b2e7905eb3a1eef4d66918e72070dc8",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.060605715960264206,
+          "rms": 0.015310837034454747
+        },
+        "right": {
+          "peak": 0.06321407854557037,
+          "rms": 0.01501952161928978
+        },
+        "mid": {
+          "peak": 0.06190989725291729,
+          "rms": 0.015154591251077511
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.027621373534202576,
+            "rms": 0.006332357767979586
+          },
+          "right": {
+            "peak": 0.027621373534202576,
+            "rms": 0.006332357767979586
+          },
+          "mid": {
+            "peak": 0.027621373534202576,
+            "rms": 0.006332357767979586
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.050732847303152084,
+            "rms": 0.014929591967374426
+          },
+          "right": {
+            "peak": 0.050732847303152084,
+            "rms": 0.01479804448800472
+          },
+          "mid": {
+            "peak": 0.050732847303152084,
+            "rms": 0.014858697065843512
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.05891343206167221,
+            "rms": 0.0181230695923667
+          },
+          "right": {
+            "peak": 0.059280578047037125,
+            "rms": 0.01763888229702792
+          },
+          "mid": {
+            "peak": 0.05909700505435467,
+            "rms": 0.017863948873175658
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.060605715960264206,
+            "rms": 0.01597074144688319
+          },
+          "right": {
+            "peak": 0.06321407854557037,
+            "rms": 0.015468547235798484
+          },
+          "mid": {
+            "peak": 0.06190989725291729,
+            "rms": 0.015702700738500365
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.036878813058137894,
+            "rms": 0.013299901407012657
+          },
+          "right": {
+            "peak": 0.0370049923658371,
+            "rms": 0.013301689062971982
+          },
+          "mid": {
+            "peak": 0.036941902711987495,
+            "rms": 0.01330074172977285
+          }
+        }
+      }
+    },
+    "alt": {
+      "sha256": "456500f5664b7e93f7ded0b3cc26cb65abf483be43f125fb6b5b062f90fa3d90",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.10236266255378723,
+          "rms": 0.01851123881493568
+        },
+        "right": {
+          "peak": 0.09700345247983932,
+          "rms": 0.01828744077977269
+        },
+        "mid": {
+          "peak": 0.09513666853308678,
+          "rms": 0.018173429370652153
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.03142398223280907,
+            "rms": 0.008153047432442823
+          },
+          "right": {
+            "peak": 0.033041708171367645,
+            "rms": 0.008172074246516624
+          },
+          "mid": {
+            "peak": 0.0321094635874033,
+            "rms": 0.007965626408247597
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.08244224637746811,
+            "rms": 0.01827770727540869
+          },
+          "right": {
+            "peak": 0.08168171346187592,
+            "rms": 0.01819138193408639
+          },
+          "mid": {
+            "peak": 0.0756385363638401,
+            "rms": 0.01800476471194754
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.10236266255378723,
+            "rms": 0.02154918885685358
+          },
+          "right": {
+            "peak": 0.0961940586566925,
+            "rms": 0.021181634297788417
+          },
+          "mid": {
+            "peak": 0.09465975314378738,
+            "rms": 0.021114314180430922
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.09326988458633423,
+            "rms": 0.020856685497522447
+          },
+          "right": {
+            "peak": 0.09700345247983932,
+            "rms": 0.020283696528910544
+          },
+          "mid": {
+            "peak": 0.09513666853308678,
+            "rms": 0.020234385449977643
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.07462336122989655,
+            "rms": 0.015504248705881414
+          },
+          "right": {
+            "peak": 0.07422011345624924,
+            "rms": 0.0155313763715046
+          },
+          "mid": {
+            "peak": 0.07442173734307289,
+            "rms": 0.01547326027535773
+          }
+        }
+      }
+    },
+    "octave": {
+      "sha256": "d89d882c9705bc2a3ade34be09f5daa41b04963e6a4517f048a9e844dceef554",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.10647673904895782,
+          "rms": 0.01847709907534966
+        },
+        "right": {
+          "peak": 0.09927293658256531,
+          "rms": 0.01853370278594449
+        },
+        "mid": {
+          "peak": 0.10145245492458344,
+          "rms": 0.018279129180391894
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.03143236041069031,
+            "rms": 0.00825417355130514
+          },
+          "right": {
+            "peak": 0.034766171127557755,
+            "rms": 0.008273570570058068
+          },
+          "mid": {
+            "peak": 0.0321219339966774,
+            "rms": 0.008069399491843422
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.08056323230266571,
+            "rms": 0.01830195183839663
+          },
+          "right": {
+            "peak": 0.08374353498220444,
+            "rms": 0.01833436664279044
+          },
+          "mid": {
+            "peak": 0.0776449590921402,
+            "rms": 0.018088723054222846
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.10647673904895782,
+            "rms": 0.02146576260317043
+          },
+          "right": {
+            "peak": 0.09927293658256531,
+            "rms": 0.0215959737453118
+          },
+          "mid": {
+            "peak": 0.10145245492458344,
+            "rms": 0.02127853293173374
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.08204252272844315,
+            "rms": 0.02061033892493167
+          },
+          "right": {
+            "peak": 0.08446286618709564,
+            "rms": 0.020309838219151607
+          },
+          "mid": {
+            "peak": 0.08155402913689613,
+            "rms": 0.020121174396459867
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.06445320695638657,
+            "rms": 0.01556837028893246
+          },
+          "right": {
+            "peak": 0.06512616574764252,
+            "rms": 0.015609874877593485
+          },
+          "mid": {
+            "peak": 0.06427904218435287,
+            "rms": 0.015544764618311098
+          }
+        }
+      }
+    },
+    "lowpoly": {
+      "sha256": "2caee88806a3436eec84532e689b9733de664eb70c57617c85d245dbaa0dc6e9",
+      "bytes": 17920068,
+      "frames": 2240000,
+      "seconds": 46.666666666666664,
+      "metrics": {
+        "left": {
+          "peak": 0.0999356061220169,
+          "rms": 0.01783165308773258
+        },
+        "right": {
+          "peak": 0.10111497342586517,
+          "rms": 0.017598800006893543
+        },
+        "mid": {
+          "peak": 0.10052528977394104,
+          "rms": 0.017574318016682834
+        },
+        "frameRange": [
+          0,
+          2240000
+        ]
+      },
+      "sectionMetrics": {
+        "intro": {
+          "frameRange": [
+            0,
+            213333
+          ],
+          "left": {
+            "peak": 0.033462364226579666,
+            "rms": 0.008086987235736684
+          },
+          "right": {
+            "peak": 0.03463026136159897,
+            "rms": 0.008154601173360105
+          },
+          "mid": {
+            "peak": 0.03273060731589794,
+            "rms": 0.007955280592819441
+          }
+        },
+        "phraseA": {
+          "frameRange": [
+            213333,
+            1066667
+          ],
+          "left": {
+            "peak": 0.07561647146940231,
+            "rms": 0.017514883027693173
+          },
+          "right": {
+            "peak": 0.07198259234428406,
+            "rms": 0.017419520559884542
+          },
+          "mid": {
+            "peak": 0.07306783273816109,
+            "rms": 0.017327674626847128
+          }
+        },
+        "phraseB": {
+          "frameRange": [
+            1066667,
+            1920000
+          ],
+          "left": {
+            "peak": 0.0999356061220169,
+            "rms": 0.020836139433164494
+          },
+          "right": {
+            "peak": 0.10111497342586517,
+            "rms": 0.020453407824678988
+          },
+          "mid": {
+            "peak": 0.10052528977394104,
+            "rms": 0.020487692029791123
+          }
+        },
+        "turnaround": {
+          "frameRange": [
+            1920000,
+            2026667
+          ],
+          "left": {
+            "peak": 0.08299831300973892,
+            "rms": 0.01963298599940666
+          },
+          "right": {
+            "peak": 0.08024755120277405,
+            "rms": 0.019059082929714363
+          },
+          "mid": {
+            "peak": 0.08000156655907631,
+            "rms": 0.01913464784480875
+          }
+        },
+        "releaseEnding": {
+          "frameRange": [
+            2026667,
+            2133333
+          ],
+          "left": {
+            "peak": 0.07392799854278564,
+            "rms": 0.015285211395512121
+          },
+          "right": {
+            "peak": 0.07349387556314468,
+            "rms": 0.015279648187051397
+          },
+          "mid": {
+            "peak": 0.07371093705296516,
+            "rms": 0.015272141036066543
+          }
+        }
+      }
+    }
+  },
+  "stereoMetricDefinitions": {
+    "leftRight": "For each channel independently: peak=max(abs(sample)) and RMS=sqrt(mean(sample^2)) over the exact frame range.",
+    "mid": "First construct mid[n]=(left[n]+right[n])/2, then compute the same peak/RMS on mid. No side or mono fold-down weighting is included.",
+    "sectionFrames": "Section boundaries are round(tick * 48000 * 60 / (960 * 108)); ranges are half-open [start,end)."
+  },
+  "fallbacks": {
+    "sparseDuet": {
+      "noteCounts": {
+        "Keys": 0,
+        "Pad": 0,
+        "Bass": 44,
+        "Mallet": 0,
+        "Lead": 58,
+        "Percussion": 0
+      },
+      "renderDistinctFromFinal": true
+    },
+    "alternateMeterWithin4over4": {
+      "dryRepresentativeKey36or50Offsets": [
+        0,
+        1920
+      ],
+      "alternateRepresentativeKey36or50Offsets": [
+        0,
+        1440,
+        2880
+      ],
+      "renderDistinctFromFinal": true,
+      "meaning": "accent cells are regrouped as 3+3+2 inside unchanged 4/4 bar boundaries"
+    },
+    "octaveDownStudy": {
+      "exactLeadKeyDeltas": [
+        -12
+      ],
+      "allRowsMatched": true,
+      "renderDistinctFromFinal": true
+    },
+    "lowPolyphonyVoicing": {
+      "polyphony": {
+        "Keys": 4,
+        "Pad": 3,
+        "Bass": 2,
+        "Mallet": 3,
+        "Lead": 2,
+        "Percussion": 4
+      },
+      "renderDistinctFromFinal": true
+    }
+  },
+  "limitations": [
+    "Offline render/hash/peak/RMS evidence only; no acoustic listening, realtime CPU or hosted-performance claim.",
+    "The production is musically complete but intentionally compact; it is interface evidence, not a release song.",
+    "Inversion response is represented compositionally in the arrangement; no inverse/inverse-transform equivalence is claimed beyond the measured velocity/gate variation.",
+    "Reduced polyphony does not expose steal-order diagnostics.",
+    "Automation moves are exact project data, not host automation lane coverage in Studio/Rune."
+  ],
+  "fileSha256": {
+    "fw253-264-evidence.json": "f84ca517680d57a9cc493fc84f26d751974f106157baa36c95dee0396b33e3f5",
+    "fw253-264-phrase-map.json": "93ab2fac59128ebcf9caac849cffe2f6d4e3067ed4076d95d90119153371ff2e",
+    "fw253-foundation-production-a-recipe.json": "f8b993e0eae54813ca6e43f5852dd0c8fba01a556fd262b718d3356aaca71f58",
+    "fw253-foundation-production-b-recipe.json": "fd92b98d2a3ac9625036c8b0190626f1af69d80581c5673913014cec36e382d2",
+    "fw253-foundation-production-c-recipe.json": "41c94510bee2f7861836f8bed1fe8aa9ede451a7e27b1dc69230ab2a6392b227",
+    "fw253-foundation-production-recipe.json": "e34eb452528e755070ba4b3cb3fb8a4e4d4330202b3817a6b9022273adeee9d5",
+    "fw254-bass-pickup-recipe.json": "b5f8751f7c11de23f94137b88c2830df938339c581805345f772d1c7105345df",
+    "fw255-responding-lead-recipe.json": "00514347964a80c7934f27caa5fffaa00182a66402e726d11f55c694d7b27d99",
+    "fw256-chord-motif-recipe.json": "813c0cfbe8b0bcc4afd7cd18d4024687ee3e59cda942cbb10a5164a612145fc3",
+    "fw257-evolving-pad-recipe.json": "496a803f8ddeb8c1e33bc3595f4c68913f37ef3c1eb6ad1585a89e9bf7b606a6",
+    "fw258-rhythm-recipe.json": "1ea3349194a2e07f76b2127e3dcbaa043d12b2a2db3af03153f5239bc54e5370",
+    "fw259-textural-transitions-recipe.json": "0fa58796d9b75d539684698b3f9843736e0e0fa95c598cbdcad327bd6ea47b75",
+    "fw260-inverse-variation-recipe.json": "83ef07d05cce6b7f2de05df26fda8f4fecd188451d279b170178322176f6dd7e",
+    "fw260-reversible-variation-recipe.json": "7730cd106ce445348c4a97111e6d2305bbc751cf0417d0379410e5da56454290",
+    "fw261-contrasting-orchestration-recipe.json": "37c1a69e9c0f96a1f396ca94fdb20194406d1bec3d4622a6b1e9508814ad2cf9",
+    "fw262-intro-release-ending-recipe.json": "4a774f27b7374538584e9640616be52ac57dd7e87c601609a61daf62f4d7c2fe",
+    "fw263-alternate-meter-fallback-recipe.json": "e3fbbf8335f06b3592d3e15cbe993abd27e0ff4156fd680d95eec0b483d38d95",
+    "fw263-low-polyphony-fallback-recipe.json": "9f86eebffb5972b29117c73b0e5c9819a8be988c932b182178c7c0f7877cb816",
+    "fw263-octave-down-fallback-recipe.json": "5f080fa6a4b12bdffc526eced983cb7e5d16aa9f86fca3039b87f8542f48d969",
+    "fw263-sparse-duet-fallback-recipe.json": "8ab5d3400d83072fe458dace4bcdf1586e642cc4c9ff2d290ec9db5c21204422"
+  }
+}

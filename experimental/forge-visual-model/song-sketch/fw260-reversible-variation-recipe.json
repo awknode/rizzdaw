@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "note_edit",
+      "track": "Lead",
+      "edit": {
+        "from_tick": 38400,
+        "to_tick": 53760,
+        "velocity_delta": 6,
+        "length_ratio": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "op": "note_edit",
+      "track": "Keys",
+      "edit": {
+        "from_tick": 38400,
+        "to_tick": 53760,
+        "velocity_delta": 6,
+        "length_ratio": [
+          1,
+          2
+        ]
+      }
+    }
+  ]
+}

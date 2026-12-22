@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "automate",
+      "track": "Pad",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -14.0
+        },
+        {
+          "tick": 3840,
+          "value": 0.0
+        },
+        {
+          "tick": 72960,
+          "value": 0.0
+        },
+        {
+          "tick": 76800,
+          "value": -24.0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Percussion",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -18.0
+        },
+        {
+          "tick": 7680,
+          "value": 0.0
+        },
+        {
+          "tick": 69120,
+          "value": 0.0
+        },
+        {
+          "tick": 76800,
+          "value": -30.0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -60.0
+        },
+        {
+          "tick": 7680,
+          "value": 0.0
+        },
+        {
+          "tick": 69120,
+          "value": 2.0
+        },
+        {
+          "tick": 76800,
+          "value": -12.0
+        }
+      ]
+    }
+  ]
+}

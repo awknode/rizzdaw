@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "forge",
+      "track": "Pad",
+      "set": {
+        "env1.release": 0.84,
+        "filter1.cutoff": 0.5,
+        "osc2.level": 0.28
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Keys",
+      "set": {
+        "filter1.cutoff": 0.64,
+        "matrix.1.depth": 0.72
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Lead",
+      "set": {
+        "filter1.cutoff": 0.68,
+        "matrix.1.depth": 0.72,
+        "osc2.level": 0.22
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Mallet",
+      "set": {
+        "filter1.cutoff": 0.74,
+        "matrix.1.depth": 0.78
+      }
+    },
+    {
+      "op": "forge",
+      "track": "Percussion",
+      "set": {
+        "filter1.cutoff": 0.66,
+        "matrix.1.depth": 0.7
+      }
+    }
+  ]
+}

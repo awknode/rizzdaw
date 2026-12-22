@@ -2234,3 +2234,16 @@ material. Inverse application restores ordered MIDI rows and audio exactly;
 reduced-polyphony and octave-copy fallback renders are distinct. Validator:
 `cargo run --locked --release --example fw241_252_performance_sheet`. Media,
 project files and binaries remain uncommitted.
+
+### FW253–264 original complete production
+
+`FW253-264-PRODUCTION.md` packages the six voice handoffs as one original
+20-bar D-minor production at 108 BPM: intro, two 8-bar `Dm–Bb–F–C` phrases,
+`A7` turnaround and release/ending. It includes staged editable recipes, dry
+comparison, exact reversible velocity/gate variation, textural transitions,
+orchestration contrast, fresh-process validate/export evidence, a phrase map
+for Lucas, and four independent fallbacks: sparse duet, alternate 3+3+2
+phrasing within 4/4, octave-down study and low-polyphony voicing. Stereo
+left/right and derived mid metrics are reported separately with exact
+definitions. Validator: `cargo run --locked --release --example
+fw253_264_production`. Generated projects/media remain private and uncommitted.

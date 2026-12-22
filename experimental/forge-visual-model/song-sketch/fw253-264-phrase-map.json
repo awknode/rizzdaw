@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "title": "FW253-264 production phrase map",
+  "key": "D natural minor",
+  "tempoBpm": 108,
+  "meter": "4/4",
+  "grid": "8-bar phrases Dm-Bb-F-C twice; turnaround A7",
+  "bars": 20,
+  "ticks": 76800,
+  "sections": [
+    {
+      "name": "intro",
+      "bars": "1-2",
+      "ticks": [
+        0,
+        7680
+      ],
+      "harmony": "Dm pedal",
+      "productionRole": "pad/keys/rhythm establish space; lead deliberately absent"
+    },
+    {
+      "name": "phrase A",
+      "bars": "3-10",
+      "ticks": [
+        7680,
+        38400
+      ],
+      "harmony": "Dm-Bb-F-C twice",
+      "productionRole": "bass pickup, restrained lead calls, chord motif, evolving pad and straight rhythm"
+    },
+    {
+      "name": "phrase B",
+      "bars": "11-18",
+      "ticks": [
+        38400,
+        69120
+      ],
+      "harmony": "Dm-Bb-F-C twice",
+      "productionRole": "answering lead, denser rhythm, reversible velocity/gate variation"
+    },
+    {
+      "name": "turnaround",
+      "bars": "19",
+      "ticks": [
+        69120,
+        72960
+      ],
+      "harmony": "A7",
+      "productionRole": "shared lift into release"
+    },
+    {
+      "name": "release-ending",
+      "bars": "20",
+      "ticks": [
+        72960,
+        76800
+      ],
+      "harmony": "Dm resolution",
+      "productionRole": "reduced rhythm, long pad/keys ending, lead cadence"
+    }
+  ],
+  "hostUnitSuggestions": [
+    {
+      "study": "exposed tails",
+      "suggestedHostUnit": "tail-completion meter with per-voice hold/ring-out readout"
+    },
+    {
+      "study": "offbeat pickups",
+      "suggestedHostUnit": "pickup lane showing negative-bar anticipation in ticks/beats"
+    },
+    {
+      "study": "inversion response",
+      "suggestedHostUnit": "pivot/pitch-response preview with before/after note overlay"
+    },
+    {
+      "study": "attack contrast",
+      "suggestedHostUnit": "gate/velocity pair editor with dry/expressive split"
+    },
+    {
+      "study": "shared timbre changes",
+      "suggestedHostUnit": "linked Forge macro lane exposing matrix depth as signed percent"
+    },
+    {
+      "study": "register",
+      "suggestedHostUnit": "register guardrail strip with octave-shift warning and pitch-range readout"
+    }
+  ],
+  "consumer": "Astra song runner and Forge browser; phrase map prepared for Lucas interface planning"
+}

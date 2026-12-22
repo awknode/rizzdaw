@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "add_return",
+      "name": "Production Air",
+      "effect": "reverb"
+    },
+    {
+      "op": "route",
+      "track": "Pad",
+      "send": "Production Air",
+      "send_db": -15.0
+    },
+    {
+      "op": "route",
+      "track": "Keys",
+      "send": "Production Air",
+      "send_db": -17.0
+    },
+    {
+      "op": "route",
+      "track": "Mallet",
+      "send": "Production Air",
+      "send_db": -14.0
+    },
+    {
+      "op": "route",
+      "track": "Lead",
+      "send": "Production Air",
+      "send_db": -12.0
+    },
+    {
+      "op": "route",
+      "track": "Percussion",
+      "send": "Production Air",
+      "send_db": -21.0
+    },
+    {
+      "op": "automate",
+      "track": "Production Air",
+      "lane": "volume",
+      "points": [
+        {
+          "tick": 0,
+          "value": -60.0
+        },
+        {
+          "tick": 3840,
+          "value": -12.0
+        },
+        {
+          "tick": 38400,
+          "value": -7.0
+        },
+        {
+          "tick": 69120,
+          "value": -5.0
+        },
+        {
+          "tick": 72960,
+          "value": -11.0
+        },
+        {
+          "tick": 76800,
+          "value": -60.0
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Pad",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 0,
+          "value": 0.5
+        },
+        {
+          "tick": 7680,
+          "value": 0.56
+        },
+        {
+          "tick": 38400,
+          "value": 0.68
+        },
+        {
+          "tick": 69120,
+          "value": 0.76
+        },
+        {
+          "tick": 76800,
+          "value": 0.5
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 7680,
+          "value": 0.5
+        },
+        {
+          "tick": 38400,
+          "value": 0.62
+        },
+        {
+          "tick": 69120,
+          "value": 0.78
+        },
+        {
+          "tick": 76800,
+          "value": 0.52
+        }
+      ]
+    },
+    {
+      "op": "automate",
+      "track": "Percussion",
+      "target": "forge:matrix.1.depth",
+      "points": [
+        {
+          "tick": 7680,
+          "value": 0.5
+        },
+        {
+          "tick": 38400,
+          "value": 0.68
+        },
+        {
+          "tick": 72960,
+          "value": 0.58
+        },
+        {
+          "tick": 76800,
+          "value": 0.5
+        }
+      ]
+    }
+  ]
+}

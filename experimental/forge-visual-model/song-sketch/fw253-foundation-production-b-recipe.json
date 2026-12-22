@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Bass",
+      "bars": 20,
+      "patch": {
+        "preset": "Twine Octave Bass",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.level",
+            "slot": 2,
+            "source": "velocity"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0002,
+          "env1.decay": 0.544619,
+          "env1.release": 0.4834147,
+          "env1.sustain": 0.72,
+          "filter1.cutoff": 0.34,
+          "filter1.drive": 0.12,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.13,
+          "glide.time": 0.013,
+          "glide.trigger": "legato",
+          "glide.type": "time",
+          "matrix.1.depth": 0.62,
+          "matrix.2.depth": 0.57,
+          "mode": "legato",
+          "osc1.level": 0.56,
+          "osc1.pos": 0.22,
+          "osc1.random": 0.1,
+          "osc1.spread": 0.16,
+          "osc1.table": "Low Voltage",
+          "osc1.unison": 1,
+          "osc2.level": 0.12,
+          "osc2.pos": 0.08,
+          "osc2.table": "Basic",
+          "polyphony": 4
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Mallet",
+      "bars": 20,
+      "patch": {
+        "preset": "Copper Rain Mallet",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc2.level",
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 3,
+            "source": "env2"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 4,
+            "source": "key"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0001,
+          "env1.decay": 0.6146092,
+          "env1.release": 0.5689702,
+          "env1.sustain": 0.08,
+          "env2.attack": 5e-05,
+          "env2.decay": 0.5349951,
+          "env2.release": 0.4650049,
+          "env2.sustain": 0.0,
+          "filter1.cutoff": 0.68,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.15,
+          "matrix.1.depth": 0.74,
+          "matrix.2.depth": 0.73,
+          "matrix.3.depth": 0.62,
+          "matrix.4.depth": 0.575,
+          "mode": "poly",
+          "osc1.level": 0.48,
+          "osc1.pos": 0.48,
+          "osc1.random": 0.14,
+          "osc1.spread": 0.24,
+          "osc1.table": "Wire Chime",
+          "osc1.unison": 1,
+          "osc2.level": 0.17,
+          "osc2.pos": 0.34,
+          "osc2.table": "Gold Keys",
+          "polyphony": 8
+        },
+        "version": 1
+      }
+    }
+  ]
+}

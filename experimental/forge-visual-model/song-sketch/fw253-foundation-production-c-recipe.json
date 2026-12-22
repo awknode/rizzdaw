@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "live_forge",
+      "name": "Lead",
+      "bars": 20,
+      "patch": {
+        "preset": "Glass Meridian Lead",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 2,
+            "source": "key"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "lfo1"
+          }
+        ],
+        "set": {
+          "env1.attack": 0.0006,
+          "env1.decay": 0.588575,
+          "env1.release": 0.5759368,
+          "env1.sustain": 0.7,
+          "filter1.cutoff": 0.61,
+          "filter1.mode": "low",
+          "filter1.resonance": 0.18,
+          "glide.time": 0.021,
+          "glide.trigger": "legato",
+          "glide.type": "time",
+          "lfo1.bipolar": true,
+          "lfo1.origin": "note",
+          "lfo1.shape": "sine",
+          "lfo1.sync": "1/8",
+          "matrix.1.depth": 0.66,
+          "matrix.2.depth": 0.55,
+          "matrix.3.depth": 0.54,
+          "mode": "legato",
+          "osc1.level": 0.5,
+          "osc1.pos": 0.44,
+          "osc1.random": 0.06,
+          "osc1.spread": 0.18,
+          "osc1.table": "Glass Pennant",
+          "osc1.unison": 1,
+          "osc2.level": 0.13,
+          "osc2.pos": 0.25,
+          "osc2.table": "Basic",
+          "polyphony": 5
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "live_forge",
+      "name": "Percussion",
+      "bars": 20,
+      "patch": {
+        "preset": "Static Bloom Percussion",
+        "route": [
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 1,
+            "source": "lfo1"
+          },
+          {
+            "depth": 0.0,
+            "dest": "filter1.cutoff",
+            "slot": 2,
+            "source": "velocity"
+          },
+          {
+            "depth": 0.0,
+            "dest": "osc1.pos",
+            "slot": 3,
+            "source": "env1"
+          }
+        ],
+        "set": {
+          "env1.attack": 5e-05,
+          "env1.decay": 0.5124633,
+          "env1.release": 0.4746288,
+          "env1.sustain": 0.0,
+          "filter1.cutoff": 0.59,
+          "filter1.drive": 0.16,
+          "filter1.mode": "band",
+          "filter1.resonance": 0.25,
+          "lfo1.bipolar": true,
+          "lfo1.global": true,
+          "lfo1.origin": "transport",
+          "lfo1.shape": "steps",
+          "lfo1.sync": "1/16",
+          "matrix.1.depth": 0.64,
+          "matrix.2.depth": 0.6,
+          "matrix.3.depth": 0.58,
+          "mode": "poly",
+          "osc1.level": 0.58,
+          "osc1.pos": 0.54,
+          "osc1.random": 0.34,
+          "osc1.spread": 0.12,
+          "osc1.table": "Sand Tray",
+          "osc1.unison": 1,
+          "osc2.level": 0.11,
+          "osc2.pos": 0.31,
+          "osc2.table": "Basic",
+          "polyphony": 8
+        },
+        "version": 1
+      }
+    },
+    {
+      "op": "tempo",
+      "bpm": 108
+    },
+    {
+      "op": "master",
+      "volume_db": -3.0
+    }
+  ]
+}
