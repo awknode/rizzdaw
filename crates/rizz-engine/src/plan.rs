@@ -223,15 +223,23 @@ pub(crate) enum Effect {
 impl Effect {
     pub(crate) fn process(
         &mut self,
-        inputs: &[&[f32]],
+        inputs: &[&[f32]; 2],
+        key: Option<(&[f32], &[f32])>,
         outputs: &mut [&mut [f32]],
         frames: usize,
         events: &[rizz_core::plugin_api::ParamEvent],
         time: rizz_plugin_clap::PluginTransport,
     ) {
-        match self {
-            Self::Managed(p) => p.process_at(inputs, outputs, frames, events, time),
-            Self::Generic(p) => p.process(inputs, outputs, frames, events),
+        match (self, key) {
+            (Self::Managed(p), Some((kl, kr))) => p.process_at(
+                &[inputs[0], inputs[1], kl, kr],
+                outputs,
+                frames,
+                events,
+                time,
+            ),
+            (Self::Managed(p), None) => p.process_at(inputs, outputs, frames, events, time),
+            (Self::Generic(p), _) => p.process(inputs, outputs, frames, events),
         }
     }
 }
@@ -243,11 +251,12 @@ pub(crate) enum DeviceSig {
     Plugin {
         plugin_id: String,
         instance: PluginInstanceId,
+        keyed: bool,
     },
 }
 
 impl DeviceSig {
-    fn of(kind: &DeviceKind) -> Self {
+    fn of(kind: &DeviceKind, keyed: bool) -> Self {
         match kind {
             DeviceKind::Builtin(k) => Self::Builtin(*k),
             DeviceKind::Clap {
@@ -257,6 +266,7 @@ impl DeviceSig {
             } => Self::Plugin {
                 plugin_id: plugin_id.clone(),
                 instance: *instance,
+                keyed,
             },
         }
     }
@@ -990,8 +1000,12 @@ impl Compiler<'_> {
         };
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
-            let (mut devices, device_rts) =
-                self.devices(t.devices(), doc.tempo().get() as f32, Some(t.id()))?;
+            let (mut devices, device_rts) = self.devices(
+                t.devices(),
+                doc.tempo().get() as f32,
+                Some(t.id()),
+                &route.keys,
+            )?;
             if devices.iter().skip(1).any(|d| d.score.is_some()) {
                 self.report.error(
                     CompileIssueKind::Validation,
@@ -1242,7 +1256,7 @@ impl Compiler<'_> {
         // added so an edit can automate audio still in the device chains.
         let mut history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
         let (mut mdevices, mut mdevice_rts) =
-            self.devices(doc.master().devices(), doc.tempo().get() as f32, None)?;
+            self.devices(doc.master().devices(), doc.tempo().get() as f32, None, &[])?;
         let mut master_arrival = history_len;
         for d in &mut mdevices {
             d.arrival = master_arrival;
@@ -1738,11 +1752,13 @@ impl Compiler<'_> {
         slots: &[Arc<DeviceSlot>],
         bpm: f32,
         owner: Option<TrackId>,
+        keys: &[(usize, crate::mix::v2::DeviceKey)],
     ) -> Result<(Vec<DeviceInfo>, Vec<DeviceRt>), CompileReport> {
         let mut infos = Vec::with_capacity(slots.len());
         let mut rts = Vec::with_capacity(slots.len());
         for slot in slots {
-            let (info, rt) = self.device(slot, bpm, owner)?;
+            let keyed = keys.iter().any(|(_, k)| k.device == slot.id());
+            let (info, rt) = self.device(slot, bpm, owner, keyed)?;
             infos.push(info);
             rts.push(rt);
         }
@@ -1754,6 +1770,7 @@ impl Compiler<'_> {
         slot: &DeviceSlot,
         bpm: f32,
         owner: Option<TrackId>,
+        keyed: bool,
     ) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
         // Time belongs to this immutable plan. Set it on the draft before
         // comparing against a carried block, never mutate the live block.
@@ -1767,7 +1784,7 @@ impl Compiler<'_> {
             block
         };
         let cfg = self.config;
-        let sig = DeviceSig::of(slot.kind());
+        let sig = DeviceSig::of(slot.kind(), keyed);
         let crush_owner = owner.filter(|_| matches!(sig, DeviceSig::Builtin(BuiltinKind::Crush)));
         let instrument_host = match sig {
             DeviceSig::Plugin { instance, .. } => self
@@ -1844,7 +1861,7 @@ impl Compiler<'_> {
                     instance,
                     ..
                 } => match if let Some(host) = self.plugins.instrument_host() {
-                    host.checkout_processor(*instance, cfg.sample_rate, cfg.max_block)
+                    host.checkout_with_key(*instance, cfg.sample_rate, cfg.max_block, keyed)
                         .map(|(p, latency)| {
                             if instrument_host.is_none() {
                                 return (DeviceProc::Plugin(Effect::Managed(p)), latency);
@@ -1867,6 +1884,10 @@ impl Compiler<'_> {
                                 PluginCheckoutError::Unavailable(e.to_string())
                             }
                         })
+                } else if keyed {
+                    Err(PluginCheckoutError::Unavailable(
+                        "This provider cannot supply an auxiliary input".into(),
+                    ))
                 } else {
                     self.plugins
                         .checkout(slot, cfg.sample_rate, cfg.max_block)

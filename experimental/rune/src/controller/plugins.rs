@@ -169,6 +169,17 @@ impl Rack {
         if self.retiring.is_empty() && self.loaded.is_empty() {
             return None;
         }
+        // Reusing the same bus layout permits source/tap moves through one
+        // normal plan swap. Adding/removing the physical bus needs the same
+        // retirement barrier as replacing the saved processor state.
+        let keyed: HashSet<_> = doc
+            .tracks()
+            .iter()
+            .filter_map(|t| rizz_engine::mix::v2::Patch::read(t).ok())
+            .flat_map(|p| p.device_keys)
+            .filter(|k| doc.track(k.source).is_some())
+            .map(|k| k.device)
+            .collect();
         let skip: Vec<_> = slots(doc)
             .filter_map(|d| {
                 let DeviceKind::Clap { instance, .. } = d.kind() else {
@@ -176,6 +187,10 @@ impl Rack {
                 };
                 (self.retiring.contains(instance)
                     || self.restart.contains(instance)
+                    || self
+                        .host
+                        .keyed_activation(*instance)
+                        .is_some_and(|active| active != keyed.contains(&d.id()))
                     || self
                         .loaded
                         .get(instance)
@@ -286,6 +301,13 @@ impl DocumentController {
     }
     pub fn plugin_live(&self, id: Id) -> bool {
         self.audio.plugins.loaded.contains_key(&id)
+    }
+    pub fn effect_key_width(&self, instance: Id) -> Option<usize> {
+        let rack = &self.audio.plugins;
+        if !self.plugin_live(instance) || rack.restart.contains(&instance) {
+            return None;
+        }
+        rack.host.key_input_width(instance)
     }
     pub fn offline_inserts(&self) -> usize {
         slots(self.project()).filter(|s|matches!(s.kind(),DeviceKind::Clap{instance,..} if !self.plugin_live(*instance))).count()
@@ -661,7 +683,7 @@ impl DocumentController {
                 "Plugin has automation; use bypass"
             );
         }
-        self.edit(EditCommand::RemoveDevice { device: id })
+        self.edit_device_with_key_unbind(EditCommand::RemoveDevice { device: id }, id, None)
     }
     pub fn effect_params(
         &self,

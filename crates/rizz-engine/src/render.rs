@@ -247,12 +247,13 @@ fn run_chain(
                     let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
                     let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
                     if info.curves.is_empty() {
-                        p.process(&inputs, &mut outputs, n, &[], time);
+                        p.process(&inputs, key, &mut outputs, n, &[], time);
                     } else {
                         crate::automation::plugin(
                             p,
                             &info.curves,
                             inputs,
+                            key,
                             outputs,
                             history.delayed(info.arrival, positions),
                             time,

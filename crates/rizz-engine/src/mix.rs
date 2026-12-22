@@ -334,10 +334,13 @@ pub mod v2 {
                     .iter()
                     .find(|d| d.id() == key.device)
                     .ok_or_else(|| format!("Key device {} is not on this track", key.device))?;
-                if !matches!(
-                    slot.kind(),
-                    DeviceKind::Builtin(kind) if rizz_dsp::key::supports_key(*kind)
-                ) {
+                // Persist the route even while the module is offline. Native
+                // checkout separately verifies role, layout and activation.
+                let routable = match slot.kind() {
+                    DeviceKind::Builtin(kind) => rizz_dsp::key::supports_key(*kind),
+                    DeviceKind::Clap { plugin_id, .. } => plugin_id.starts_with("vst3:"),
+                };
+                if !routable {
                     return Err(format!("Device {} does not support a key", key.device));
                 }
             }
