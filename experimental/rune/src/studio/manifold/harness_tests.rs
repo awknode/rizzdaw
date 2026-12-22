@@ -15,14 +15,14 @@ fn compact_runtime() -> Runtime<Preview> {
     Runtime::new(Preview::default(), view, (480., 800.), Env::new(true, 1.))
 }
 
-fn key(rt: &mut Runtime<Preview>, k: Key) {
+fn key<T>(rt: &mut Runtime<T>, k: Key) {
     let event = KeyEvent::from(k);
     rt.key(event.clone());
     rt.key_up(event);
     rt.frame(0.016);
 }
 
-fn type_text(rt: &mut Runtime<Preview>, text: &str) {
+fn type_text<T>(rt: &mut Runtime<T>, text: &str) {
     for c in text.chars() {
         key(rt, Key::Text(c.to_string()));
     }
@@ -99,7 +99,7 @@ fn typed_character_seeds_entry() {
     rt.frame(0.016);
     key(&mut rt, Key::Text("0".to_owned()));
     rt.frame(0.016);
-    let entry = rt
+    let _entry = rt
         .state
         .manifold
         .editor
@@ -444,8 +444,8 @@ fn pointer_proof_at(width: f32, height: f32) {
     let mut rt = body_runtime(width, height);
     rt.frame(0.016);
     // Real pointer clicks: every parameter row activates for entry.
-    for slot in 0..7 {
-        let key = format!("manifold-param-{}", PARAMS[slot].key);
+    for param in PARAMS.iter() {
+        let key = format!("manifold-param-{}", param.key);
         if rt.find(&key).is_some() {
             click_scrolled(&mut rt, &key);
         }
@@ -518,13 +518,13 @@ fn no_interactive_clipping_inside_module() {
     // in the tree is the full row height (or absent because unrealized).
     let mut rt = body_runtime(1024.0, 388.0);
     rt.frame(0.016);
-    for slot in 0..7 {
-        let key = format!("manifold-param-{}", PARAMS[slot].key);
+    for param in PARAMS.iter() {
+        let key = format!("manifold-param-{}", param.key);
         if let Some(el) = rt.elements().iter().find(|e| e.key.as_deref() == Some(key.as_str())) {
             assert!(
                 el.rect[3] >= 20.0,
                 "row {} not half-clipped: {:?}",
-                PARAMS[slot].key,
+                param.key,
                 el.rect
             );
         }
@@ -955,7 +955,7 @@ fn waveform_renders_supplied_data_and_keyboard_navigates() {
     let before = rt.state.manifold.editor.as_ref().unwrap().waveform.as_ref().unwrap().region;
     key(&mut rt, Key::Text("]".to_string()));
     let after = rt.state.manifold.editor.as_ref().unwrap().waveform.as_ref().unwrap().region;
-    assert!(after.1 < before.1 || after.1 > before.1, "region end moved");
+    assert!(after.1 != before.1, "region end moved");
     assert!(
         rt.state.log.iter().any(|l| l.contains("SetRegion")),
         "typed region intent emitted: {:?}",
@@ -1133,4 +1133,255 @@ fn apply_with_all_seven_changed_arrives_as_one_batch() {
     assert_eq!(keys.len(), 7, "each key exactly once");
     // And the single-intent log still saw the same seven (emit preserved).
     assert_eq!(rt.state.log.len(), 7);
+}
+
+// ---------------------------------------------------------------------------
+// U15: connected panel against the five real adapter presets captured
+// byte-verbatim from adapter commit 4e2ba598ff74270c6ea30af306219d2834ca1178
+// (`experimental/manifold-instrument/presets/*.json` — originals immutable
+// on the integration branch; copied here unmodified). The host supplies the
+// preset values as the instance's applied state; the panel must bind exactly
+// what was supplied, at compact Studio body heights and 100/125/150% scale.
+mod u15 {
+    use super::*;
+    use crate::manifold::descriptor::parse_core_state;
+    use crate::manifold::{Preset, State};
+    use rune::{El, Runtime, col};
+
+    const ADAPTER_PRESETS: [(&str, &str); 5] = [
+        ("bright-wire", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":1.1,"brightness":0.94,"pickPosition":0.12,"stiffness":0.28,"bowPressure":0.0,"stereoWidth":0.55,"level":0.76}}"#),
+        ("deep-hollow", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":7.5,"brightness":0.38,"pickPosition":0.48,"stiffness":0.06,"bowPressure":0.0,"stereoWidth":0.22,"level":0.92}}"#),
+        ("glass-bow", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":12.0,"brightness":0.82,"pickPosition":0.34,"stiffness":0.42,"bowPressure":0.68,"stereoWidth":0.78,"level":0.64}}"#),
+        ("nylon-bloom", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":2.5,"brightness":0.72,"pickPosition":0.22,"stiffness":0.12,"bowPressure":0.0,"stereoWidth":0.35,"level":0.85}}"#),
+        ("velvet-bow", r#"{"schema":1,"typeId":"manifold/plucked-string","version":"0.1.0","values":{"decay":9.0,"brightness":0.52,"pickPosition":0.42,"stiffness":0.18,"bowPressure":0.52,"stereoWidth":0.48,"level":0.72}}"#),
+    ];
+
+    fn title(slug: &str) -> String {
+        slug.split('-')
+            .map(|word| {
+                let mut chars = word.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().chain(chars).collect(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<String>>()
+            .join(" ")
+    }
+
+    fn parsed() -> Vec<(&'static str, [f32; 7])> {
+        ADAPTER_PRESETS
+            .iter()
+            .map(|(slug, json)| (*slug, parse_core_state(json).expect("adapter preset parses")))
+            .collect()
+    }
+
+    /// A connected host: no development fixtures anywhere, the catalog is the
+    /// five real adapter presets, and the instance's applied state is the
+    /// supplied values of one chosen adapter preset.
+    struct Adapter(Preview);
+
+    impl crate::manifold::Host for Adapter {
+        fn manifold(&self) -> &State {
+            &self.0.manifold
+        }
+        fn manifold_mut(&mut self) -> &mut State {
+            &mut self.0.manifold
+        }
+        fn emit(&mut self, intent: crate::manifold::Intent) {
+            self.0.emit(intent);
+        }
+        fn emit_batch(&mut self, intents: Vec<crate::manifold::Intent>) {
+            self.0.emit_batch(intents);
+        }
+        fn development_fixture(&self) -> bool {
+            false
+        }
+    }
+
+    impl crate::manifold::grid::GridHost for Adapter {
+        fn grid(&self, param: &str) -> Option<&crate::manifold::grid::RangeGrid> {
+            self.0.grid(param)
+        }
+        fn grid_mut(&mut self, param: &str) -> Option<&mut crate::manifold::grid::RangeGrid> {
+            self.0.grid_mut(param)
+        }
+        fn record_batch(&mut self, batch: crate::manifold::grid::Batch) {
+            self.0.record_batch(batch);
+        }
+        fn grid_development_fixture(&self) -> bool {
+            false
+        }
+    }
+
+    fn adapter_host(slug: &str) -> Adapter {
+        let mut preview = Preview::default();
+        let all = parsed();
+        let presets: Vec<Preset> = all
+            .iter()
+            .map(|(key, values)| Preset {
+                key: (*key).to_owned(),
+                name: title(key),
+                values: *values,
+                favorite: false,
+            })
+            .collect();
+        reduce(
+            &mut preview.manifold,
+            Action::RefreshCatalog { presets },
+        )
+        .unwrap();
+        let supplied = all.iter().find(|(key, _)| *key == slug).unwrap().1;
+        preview.manifold.instances[0].applied = supplied;
+        preview.manifold.editor = None;
+        reduce(&mut preview.manifold, Action::OpenEditor(InstanceId(1))).unwrap();
+        Adapter(preview)
+    }
+
+    fn adapter_view(s: &Adapter, cx: &mut rune::Cx<Adapter>) -> El {
+        let t = s.0.direction.tokens();
+        col()
+            .key("u15-connected")
+            .child(crate::manifold::panel::view(s, cx, t, false).grow(1.0))
+    }
+
+    /// Compact Studio body model: 1024x640 window minus the 252pt of chrome
+    /// measured at scale 1.0 in U08. Chrome scaling at noninteger scales is
+    /// host-side and unmeasured; the conservative proportional model is used
+    /// (body shrinks as chrome grows): 388pt at 1.0, 325pt at 1.25, 262pt at
+    /// 1.5.
+    fn compact_body(scale: f32) -> (f32, f32) {
+        (1024.0, 640.0 - 252.0 * scale)
+    }
+
+    fn runtime_at(slug: &str, width: f32, height: f32, scale: f32) -> Runtime<Adapter> {
+        Runtime::new(adapter_host(slug), adapter_view, (width, height), Env::new(true, scale))
+    }
+
+    #[test]
+    fn adapter_presets_parse_inside_descriptor_ranges() {
+        // Integration precheck: every value of every real adapter preset
+        // must land inside the descriptor ranges the panel enforces, or
+        // connected use would hit refusals the fixture never showed.
+        for (slug, values) in parsed() {
+            for (slot, param) in PARAMS.iter().enumerate() {
+                assert!(
+                    param.in_range(values[slot]),
+                    "{slug}: {} = {} outside {}..={}",
+                    param.key,
+                    values[slot],
+                    param.min,
+                    param.max
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn connected_panel_binds_supplied_values_for_all_five_presets() {
+        for (slug, values) in parsed() {
+            let mut rt = runtime_at(slug, 1024.0, 388.0, 1.0);
+            rt.frame(0.016);
+            let editor = rt.state.0.manifold.editor.as_ref().unwrap();
+            for slot in 0..7 {
+                assert_eq!(
+                    editor.draft[slot], values[slot],
+                    "{slug}: {} draft binds supplied value exactly",
+                    PARAMS[slot].key
+                );
+            }
+            // Connected host: zero fixture labels anywhere in the tree.
+            let fixture_texts: Vec<String> = rt
+                .elements()
+                .iter()
+                .filter_map(|e| e.text.clone())
+                .filter(|t| t.contains("FIXTURE"))
+                .collect();
+            assert!(
+                fixture_texts.is_empty(),
+                "{slug}: connected host sees fixture labels: {fixture_texts:?}"
+            );
+            // The real preset names are in the catalog the panel renders.
+            let names: Vec<String> = rt
+                .elements()
+                .iter()
+                .filter_map(|e| e.text.clone())
+                .collect();
+            for expected in ["Bright Wire", "Deep Hollow", "Glass Bow", "Nylon Bloom", "Velvet Bow"] {
+                assert!(
+                    names.iter().any(|t| t.contains(expected)),
+                    "{slug}: catalog renders {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compact_body_scroll_pointer_apply_entry_focus_at_scales() {
+        for scale in [1.0_f32, 1.25, 1.5] {
+            let (width, height) = compact_body(scale);
+            for slug in ["glass-bow", "velvet-bow"] {
+                let mut rt = runtime_at(slug, width, height, scale);
+                rt.frame(0.016);
+                // Scroll + pointer: every control row is reachable through
+                // native scroll-into-view and a real pointer click, however
+                // far down the compact viewport it starts.
+                for param in PARAMS.iter() {
+                    let key = format!("manifold-param-{}", param.key);
+                    rt.update(|_s, tx| tx.scroll_into_view(key.clone()));
+                    rt.settle_all();
+                    rt.click(&key);
+                    rt.frame(0.016);
+                }
+                // Numeric entry on decay: focus, Enter, type exact, commit.
+                rt.update(|_s, tx| tx.focus("manifold-param-decay", true));
+                rt.frame(0.016);
+                key(&mut rt, Key::Enter);
+                type_text(&mut rt, "8.25");
+                key(&mut rt, Key::Enter);
+                rt.frame(0.016);
+                assert_eq!(
+                    rt.state.0.manifold.editor.as_ref().unwrap().draft[0], 8.25,
+                    "scale {scale} {slug}: exact entry commits"
+                );
+                // Apply through a real pointer click emits the keyed intent
+                // and the host role installs it.
+                rt.update(|_s, tx| tx.scroll_into_view("manifold-btn-Apply".to_owned()));
+                rt.settle_all();
+                rt.click("manifold-btn-Apply");
+                rt.frame(0.016);
+                assert!(
+                    rt.state
+                        .0
+                        .log
+                        .iter()
+                        .any(|line| line.contains("decay") && line.contains("8.25")),
+                    "scale {scale} {slug}: apply emits exact keyed intent: {:?}",
+                    rt.state.0.log
+                );
+                assert_eq!(
+                    rt.state.0.manifold.instance(InstanceId(1)).unwrap().applied[0],
+                    8.25,
+                    "scale {scale} {slug}: host-installed value exact"
+                );
+                // Keyboard focus: walk to the final control and edit it
+                // without any pointer input.
+                rt.update(|s, _| {
+                    for _ in 0..6 {
+                        manifold::reduce(&mut s.0.manifold, Action::MoveCursor(1)).unwrap();
+                    }
+                });
+                rt.update(|_s, tx| tx.focus(format!("manifold-param-{}", PARAMS[6].key), true));
+                rt.frame(0.016);
+                key(&mut rt, Key::Enter);
+                type_text(&mut rt, "1.5");
+                key(&mut rt, Key::Enter);
+                rt.frame(0.016);
+                assert_eq!(
+                    rt.state.0.manifold.editor.as_ref().unwrap().draft[6], 1.5,
+                    "scale {scale} {slug}: keyboard-only edit on clipped control"
+                );
+            }
+        }
+    }
 }
