@@ -1261,3 +1261,41 @@ seeded random phase, unison/detune, voice history).
 and amount patch values. Direct Rune call site:
 `experimental/rune/src/studio/forge/osection.rs` `waveform_strip`,
 `forge-osc{n}-waveform`. No parsing, DSP, Studio or Rune mutation.
+
+## FW51–52 preset-name provenance and patch comparison summaries
+
+`preset_display_name_provenance` classifies whether a displayed sound name is an
+exact factory alias, user display-name metadata, a case-only factory lookalike,
+or generated `Custom patch` fallback. It separately exposes whether the name
+came from the selected library object, durable patch preset token or host
+label. Exact factory aliases remain display metadata only: they do not prove
+that the sound is unmodified; canonical `FactoryModification` remains the
+sound-identity comparison. Direct Rune call site:
+`experimental/rune/src/studio/forge/playable.rs` title expression
+`text(identity.clone())`, key `forge-play-title`.
+`fixtures/fw51-preset-display-name-provenance.json` uses the canonical factory
+catalog and real `Draft` name behavior.
+
+`patch_comparison_summary` is a reusable presentation adapter for canonical
+descriptor-aware patch-difference results across loaded-draft, preset-selection
+and undo/redo snapshots. It does not reparse patches or duplicate canonical
+`DraftCompare` calculation; hosts supply exact counts and bounded detail rows in
+descriptor units, while omitted scalar rows remain explicit.
+`fixtures/fw52-patch-comparison-summary.json` uses real canonical
+`DraftCompareView` output for a factory preset switch and undo-style snapshots.
+Direct Rune call site: `experimental/rune/src/studio/forge/editor.rs`
+`compare_surface`, key `forge-compare-surface`. No persistence, undo execution,
+audio rendering, Studio or Rune mutation.
+
+## FW43–52 fallback enum and automation-lock copy
+
+`enum_choice_label_fallback` labels exact canonical enum values verbatim while
+unknown stored values remain explicit unknown data; it never substitutes a
+nearest canonical label. `automation_lock_explanation` turns host-supplied
+automation edit-lock state into compact/accessibility copy and supplies an
+explicit fallback reason when the host cannot explain a lock. Neither helper
+changes enum acceptance, host automation policy or edit locking behavior.
+`fixtures/fw-fallback-enum-automation-lock.json` gives descriptor-adjacent
+examples. Direct Rune integration point:
+`experimental/rune/src/studio/forge/controls.rs` `knob`, key pattern
+`forge-deep-{key}`. No Studio/Rune mutation.

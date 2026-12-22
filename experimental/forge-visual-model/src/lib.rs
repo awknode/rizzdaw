@@ -2713,3 +2713,436 @@ pub fn warp_phase_explanation(
         ),
     })
 }
+
+/// Where a displayed preset/sound name came from. The patch token and library
+/// object are distinct provenance sources even when their strings match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetDisplayNameSource {
+    SelectedLibraryPreset,
+    PatchPresetToken,
+    HostProvidedDisplayName,
+    FallbackCustomPatch,
+}
+
+impl PresetDisplayNameSource {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SelectedLibraryPreset => "selected library preset",
+            Self::PatchPresetToken => "patch preset token",
+            Self::HostProvidedDisplayName => "host-provided display name",
+            Self::FallbackCustomPatch => "generated fallback",
+        }
+    }
+}
+
+/// Factory-alias versus user display-name classification. Exact factory lookup
+/// is case-sensitive in the canonical preset catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetNameProvenance {
+    FactoryAlias,
+    UserDisplayName,
+    UserDisplayNameFactoryCaseVariant,
+    FallbackNoName,
+}
+
+impl PresetNameProvenance {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FactoryAlias => "factory alias",
+            Self::UserDisplayName => "user display name",
+            Self::UserDisplayNameFactoryCaseVariant => {
+                "user display name differing only by case from factory"
+            }
+            Self::FallbackNoName => "no stored display name",
+        }
+    }
+}
+
+/// Presentation provenance for one displayed preset/sound name. A factory
+/// alias is metadata and is not evidence that the current patch is unmodified;
+/// use the canonical factory-modification comparison for sound identity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PresetDisplayNameProvenance {
+    pub display_name: String,
+    pub patch_preset_token: Option<String>,
+    pub selected_library_name: Option<String>,
+    pub source: PresetDisplayNameSource,
+    pub provenance: PresetNameProvenance,
+    pub exact_factory_match: bool,
+    pub case_insensitive_factory_match: Option<String>,
+    pub display_differs_from_patch_token: bool,
+    pub display_differs_from_selected_library: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Classify displayed preset/sound-name provenance without mutating patch or
+/// library state. `factory_names` must be canonical exact factory names. A
+/// case-only match remains user display metadata because canonical factory
+/// lookup is exact/case-sensitive.
+pub fn preset_display_name_provenance(
+    display_name: &str,
+    patch_preset_token: Option<&str>,
+    selected_library_name: Option<&str>,
+    factory_names: &[&str],
+) -> Result<PresetDisplayNameProvenance, String> {
+    if display_name.is_empty() {
+        return Err("Displayed Forge preset name must be nonempty".into());
+    }
+    if display_name.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+        return Err("Displayed Forge preset name cannot contain a line break".into());
+    }
+    let exact_factory_match = factory_names.contains(&display_name);
+    let case_insensitive_factory_match = if exact_factory_match {
+        None
+    } else {
+        factory_names
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(display_name))
+            .map(|name| (*name).to_owned())
+    };
+    let source = if selected_library_name == Some(display_name) {
+        PresetDisplayNameSource::SelectedLibraryPreset
+    } else if patch_preset_token == Some(display_name) {
+        PresetDisplayNameSource::PatchPresetToken
+    } else if display_name == "Custom patch"
+        && patch_preset_token.is_none()
+        && selected_library_name.is_none()
+    {
+        PresetDisplayNameSource::FallbackCustomPatch
+    } else {
+        PresetDisplayNameSource::HostProvidedDisplayName
+    };
+    let provenance = if source == PresetDisplayNameSource::FallbackCustomPatch {
+        PresetNameProvenance::FallbackNoName
+    } else if exact_factory_match {
+        PresetNameProvenance::FactoryAlias
+    } else if case_insensitive_factory_match.is_some() {
+        PresetNameProvenance::UserDisplayNameFactoryCaseVariant
+    } else {
+        PresetNameProvenance::UserDisplayName
+    };
+    let display_differs_from_patch_token = patch_preset_token.is_some_and(|v| v != display_name);
+    let display_differs_from_selected_library =
+        selected_library_name.is_some_and(|v| v != display_name);
+    let compact_text = format!("{} · {}", provenance.label(), source.label());
+    let mut accessible_text = match provenance {
+        PresetNameProvenance::FactoryAlias => format!(
+            "{display_name} is an exact factory preset alias from {}. The alias is display metadata, not proof that the current patch is unmodified.",
+            source.label()
+        ),
+        PresetNameProvenance::UserDisplayName => format!(
+            "{display_name} is a user display name from {}. It does not identify immutable factory content.",
+            source.label()
+        ),
+        PresetNameProvenance::UserDisplayNameFactoryCaseVariant => format!(
+            "{display_name} is a user display name from {}, not a factory alias: canonical factory lookup is exact and case-sensitive. The similarly cased factory preset is {}.",
+            source.label(),
+            case_insensitive_factory_match.as_deref().unwrap_or("")
+        ),
+        PresetNameProvenance::FallbackNoName => {
+            "Custom patch is generated fallback text because no preset display name is stored."
+                .to_owned()
+        }
+    };
+    if display_differs_from_patch_token {
+        accessible_text.push_str(" The displayed name differs from the patch preset token; do not silently conflate them.");
+    }
+    if display_differs_from_selected_library {
+        accessible_text.push_str(" The displayed name differs from the selected library preset name; host provenance must be explicit.");
+    }
+    Ok(PresetDisplayNameProvenance {
+        display_name: display_name.to_owned(),
+        patch_preset_token: patch_preset_token.map(str::to_owned),
+        selected_library_name: selected_library_name.map(str::to_owned),
+        source,
+        provenance,
+        exact_factory_match,
+        case_insensitive_factory_match,
+        display_differs_from_patch_token,
+        display_differs_from_selected_library,
+        compact_text,
+        accessible_text,
+    })
+}
+
+/// Comparison context for a reusable patch-difference summary. The helper is
+/// presentation logic only; hosts supply descriptor-derived counts/details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchComparisonContext {
+    LoadedDraft,
+    PresetSelection,
+    UndoRedo,
+}
+
+impl PatchComparisonContext {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::LoadedDraft => "loaded patch comparison",
+            Self::PresetSelection => "preset comparison",
+            Self::UndoRedo => "undo comparison",
+        }
+    }
+}
+
+/// One descriptor-visible changed parameter in host-readable units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatchComparisonChangedParameter {
+    pub key: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// Reusable concise/accessible patch comparison summary across loaded-draft,
+/// preset-selection and undo snapshots. Counts and units remain supplied by
+/// canonical descriptor-aware comparison; this helper does not duplicate patch
+/// parsing or descriptor conversion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatchComparisonSummary {
+    pub context: PatchComparisonContext,
+    pub scalar_change_count: usize,
+    pub route_change_count: usize,
+    pub rate_pattern_change_count: usize,
+    pub preset_identity_changed: bool,
+    pub changed_parameters: Vec<PatchComparisonChangedParameter>,
+    pub omitted_scalar_change_count: usize,
+    pub representation_only: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+fn pluralize(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("{count} {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+/// Build presentation text for a canonical patch comparison. `scalar_changes`
+/// is the bounded detail-row subset, while `scalar_change_count` is the exact
+/// total; any difference is exposed as omitted rows rather than hidden.
+pub fn patch_comparison_summary(
+    context: PatchComparisonContext,
+    scalar_change_count: usize,
+    route_change_count: usize,
+    rate_pattern_change_count: usize,
+    preset_identity_changed: bool,
+    scalar_changes: &[PatchComparisonChangedParameter],
+) -> Result<PatchComparisonSummary, String> {
+    if scalar_changes.len() > scalar_change_count {
+        return Err("Patch comparison detail rows exceed the scalar change count".into());
+    }
+    for row in scalar_changes {
+        if row.key.is_empty() || row.before.is_empty() || row.after.is_empty() {
+            return Err("Patch comparison rows require nonempty key, before and after text".into());
+        }
+    }
+    let omitted_scalar_change_count = scalar_change_count - scalar_changes.len();
+    let representation_only = scalar_change_count == 0
+        && route_change_count == 0
+        && rate_pattern_change_count == 0
+        && !preset_identity_changed;
+    let mut metric_parts = vec![
+        pluralize(scalar_change_count, "scalar", "scalars"),
+        pluralize(route_change_count, "route", "routes"),
+    ];
+    if rate_pattern_change_count > 0 {
+        metric_parts.push(pluralize(
+            rate_pattern_change_count,
+            "rate pattern",
+            "rate patterns",
+        ));
+    }
+    let metrics = if representation_only {
+        "representation-only difference".to_owned()
+    } else if preset_identity_changed {
+        format!("preset identity, {} changed", metric_parts.join(" and "))
+    } else {
+        format!("{} changed", metric_parts.join(" and "))
+    };
+    let compact_text = format!("{} · {}", context.label(), metrics);
+    let mut accessible_text = format!("{}: {}.", context.label(), metrics);
+    if representation_only {
+        accessible_text.push_str(
+            " No audible scalar, route, rate-pattern or preset-identity difference was supplied.",
+        );
+    }
+    if !scalar_changes.is_empty() {
+        let rows = scalar_changes
+            .iter()
+            .take(4)
+            .map(|row| format!("{} changed from {} to {}", row.key, row.before, row.after))
+            .collect::<Vec<_>>()
+            .join("; ");
+        accessible_text.push_str(&format!(" Details: {rows}."));
+    }
+    if scalar_changes.len() > 4 {
+        accessible_text.push_str(&format!(
+            " {} additional detail rows are present in structured data.",
+            scalar_changes.len() - 4
+        ));
+    }
+    if omitted_scalar_change_count > 0 {
+        accessible_text.push_str(&format!(
+            " {omitted_scalar_change_count} additional scalar changes are omitted from detail rows but included in the count."
+        ));
+    }
+    Ok(PatchComparisonSummary {
+        context,
+        scalar_change_count,
+        route_change_count,
+        rate_pattern_change_count,
+        preset_identity_changed,
+        changed_parameters: scalar_changes.to_vec(),
+        omitted_scalar_change_count,
+        representation_only,
+        compact_text,
+        accessible_text,
+    })
+}
+
+/// Result of labeling one enum-like stored choice with an explicit unknown
+/// fallback. Unknown raw data is surfaced as unknown; no nearest canonical
+/// label is invented.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumChoiceLabelFallback {
+    pub control_label: String,
+    pub raw_value: String,
+    pub canonical: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Label an enum-like stored value against canonical choices. Exact choices
+/// remain verbatim. Unknown choices get explicit compact/accessibility fallback
+/// copy rather than a blank, panic or nearest-label substitution. Control and
+/// value text must be single-line.
+pub fn enum_choice_label_fallback(
+    control_label: &str,
+    raw_value: &str,
+    canonical_choices: &[&str],
+) -> Result<EnumChoiceLabelFallback, String> {
+    if control_label.is_empty() {
+        return Err("Enum choice fallback requires a nonempty control label".into());
+    }
+    if canonical_choices.is_empty() {
+        return Err("Enum choice fallback requires at least one canonical choice".into());
+    }
+    for (name, text) in [("control label", control_label), ("raw value", raw_value)] {
+        if text.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+            return Err(format!(
+                "Enum choice fallback {name} cannot contain a line break"
+            ));
+        }
+    }
+    let canonical = canonical_choices.contains(&raw_value);
+    let compact_text = if canonical {
+        raw_value.to_owned()
+    } else {
+        format!("unknown choice: {raw_value}")
+    };
+    let accessible_text = if canonical {
+        format!("{control_label} is set to canonical choice {raw_value}.")
+    } else {
+        format!(
+            "{control_label} has unknown stored choice {raw_value}. It is shown as unknown data; no nearest canonical label is invented."
+        )
+    };
+    Ok(EnumChoiceLabelFallback {
+        control_label: control_label.to_owned(),
+        raw_value: raw_value.to_owned(),
+        canonical,
+        compact_text,
+        accessible_text,
+    })
+}
+
+/// Host automation edit-lock state for one control. This is presentation copy
+/// only; whether automation actually locks editing remains host policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomationEditLockState {
+    Unlocked,
+    Locked,
+}
+
+/// Explanation for an automation edit lock, including the fallback used when
+/// the host cannot supply a more specific reason.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutomationLockExplanation {
+    pub control_label: String,
+    pub state: AutomationEditLockState,
+    pub reason: Option<String>,
+    pub fallback_reason_used: bool,
+    pub compact_text: String,
+    pub accessible_text: String,
+}
+
+/// Build explicit compact/accessibility copy for host automation locking.
+/// Locked controls without a host-supplied reason receive an explicit fallback
+/// reason rather than unexplained disabled chrome. This helper does not decide
+/// or enforce lock policy.
+pub fn automation_lock_explanation(
+    control_label: &str,
+    locked: bool,
+    reason: Option<&str>,
+) -> Result<AutomationLockExplanation, String> {
+    if control_label.is_empty() {
+        return Err("Automation lock explanation requires a nonempty control label".into());
+    }
+    if control_label.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+        return Err("Automation lock control label cannot contain a line break".into());
+    }
+    if let Some(reason) = reason {
+        if reason.is_empty() {
+            return Err("Automation lock reason must be nonempty when supplied".into());
+        }
+        if reason.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+            return Err("Automation lock reason cannot contain a line break".into());
+        }
+    }
+    if !locked && reason.is_some() {
+        return Err("Unlocked automation state cannot carry a lock reason".into());
+    }
+    let state = if locked {
+        AutomationEditLockState::Locked
+    } else {
+        AutomationEditLockState::Unlocked
+    };
+    let fallback_reason_used = locked && reason.is_none();
+    let effective_reason = if locked {
+        Some(reason.unwrap_or("the host did not supply a more specific automation-lock reason"))
+    } else {
+        None
+    };
+    let compact_text = match (state, effective_reason) {
+        (AutomationEditLockState::Unlocked, _) => format!("{control_label} editable"),
+        (AutomationEditLockState::Locked, Some(_)) if fallback_reason_used => {
+            format!("{control_label} automation locked")
+        }
+        (AutomationEditLockState::Locked, Some(reason)) => {
+            format!("{control_label} locked · {reason}")
+        }
+        (AutomationEditLockState::Locked, None) => unreachable!(),
+    };
+    let accessible_text = match (state, effective_reason) {
+        (AutomationEditLockState::Unlocked, _) => format!(
+            "{control_label} is editable. Host automation is not locking manual editing in the state supplied to this readout."
+        ),
+        (AutomationEditLockState::Locked, Some(reason)) if fallback_reason_used => format!(
+            "{control_label} is temporarily locked by host automation. {reason}. Manual editing is disabled rather than silently overwriting automation."
+        ),
+        (AutomationEditLockState::Locked, Some(reason)) => format!(
+            "{control_label} is temporarily locked by host automation: {reason}. Manual editing is disabled rather than silently overwriting automation."
+        ),
+        (AutomationEditLockState::Locked, None) => unreachable!(),
+    };
+    Ok(AutomationLockExplanation {
+        control_label: control_label.to_owned(),
+        state,
+        reason: reason.map(str::to_owned),
+        fallback_reason_used,
+        compact_text,
+        accessible_text,
+    })
+}

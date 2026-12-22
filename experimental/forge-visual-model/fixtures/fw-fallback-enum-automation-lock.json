@@ -1,0 +1,63 @@
+{
+  "automationRows": [
+    {
+      "accessibleText": "filter1 cutoff is editable. Host automation is not locking manual editing in the state supplied to this readout.",
+      "case": "unlocked",
+      "compactText": "filter1 cutoff editable",
+      "fallbackReasonUsed": false,
+      "state": "Unlocked"
+    },
+    {
+      "accessibleText": "filter1 cutoff is temporarily locked by host automation: lane automation is playing back. Manual editing is disabled rather than silently overwriting automation.",
+      "case": "locked-with-host-reason",
+      "compactText": "filter1 cutoff locked · lane automation is playing back",
+      "fallbackReasonUsed": false,
+      "reason": "lane automation is playing back",
+      "state": "Locked"
+    },
+    {
+      "accessibleText": "filter1 cutoff is temporarily locked by host automation. the host did not supply a more specific automation-lock reason. Manual editing is disabled rather than silently overwriting automation.",
+      "case": "locked-fallback-reason",
+      "compactText": "filter1 cutoff automation locked",
+      "fallbackReasonUsed": true,
+      "state": "Locked"
+    }
+  ],
+  "boundaries": [
+    "control/UI-thread fallback copy only; no canonical enum acceptance, host automation policy or edit lock behavior is changed",
+    "unknown choices are surfaced as unknown data without nearest-label substitution",
+    "automation lock copy explains host-supplied state but does not decide or enforce locking",
+    "no Studio/Rune/app/shared/DSP mutation"
+  ],
+  "enumRows": [
+    {
+      "accessibleText": "ENV1 retrigger is set to canonical choice legato.",
+      "canonical": true,
+      "case": "canonical-choice",
+      "compactText": "legato"
+    },
+    {
+      "accessibleText": "ENV1 retrigger has unknown stored choice glide. It is shown as unknown data; no nearest canonical label is invented.",
+      "canonical": false,
+      "case": "unknown-choice",
+      "compactText": "unknown choice: glide"
+    }
+  ],
+  "fixture": "fw-fallback-enum-automation-lock",
+  "negativeExamples": {
+    "emptyAutomationControl": "Automation lock explanation requires a nonempty control label",
+    "emptyEnumChoices": "Enum choice fallback requires at least one canonical choice",
+    "lineBreakEnumValue": "Enum choice fallback raw value cannot contain a line break",
+    "unlockedWithReason": "Unlocked automation state cannot carry a lock reason"
+  },
+  "runeCallSite": {
+    "function": "knob",
+    "integrationPoint": "use the fallback label/explanation only when host control state actually supplies an unknown enum or automation lock; no Rune edit made here",
+    "lineAtLocalRuneSource": 190,
+    "lineAtStudioPin875754": 190,
+    "path": "experimental/rune/src/studio/forge/controls.rs",
+    "readoutKeyPattern": "forge-deep-{key}"
+  },
+  "schema": 1,
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}

@@ -5097,3 +5097,233 @@ fn fw50_fixture_preserves_phase_sync_explanatory_contract() {
             .contains("Unknown Forge warp mode")
     );
 }
+
+#[test]
+fn preset_display_name_provenance_distinguishes_factory_alias_user_and_fallback() {
+    use crate::{PresetDisplayNameSource, PresetNameProvenance, preset_display_name_provenance};
+    let factories = ["Gold Finch", "Wobble 1/8T"];
+    let factory =
+        preset_display_name_provenance("Gold Finch", Some("Gold Finch"), None, &factories).unwrap();
+    assert_eq!(factory.provenance, PresetNameProvenance::FactoryAlias);
+    assert_eq!(factory.source, PresetDisplayNameSource::PatchPresetToken);
+    assert!(factory.accessible_text.contains("not proof"));
+
+    let selected = preset_display_name_provenance(
+        "Gold Finch",
+        Some("Gold Finch"),
+        Some("Gold Finch"),
+        &factories,
+    )
+    .unwrap();
+    assert_eq!(
+        selected.source,
+        PresetDisplayNameSource::SelectedLibraryPreset
+    );
+
+    let user =
+        preset_display_name_provenance("User bank name", Some("User bank name"), None, &factories)
+            .unwrap();
+    assert_eq!(user.provenance, PresetNameProvenance::UserDisplayName);
+    let case =
+        preset_display_name_provenance("gold finch", Some("gold finch"), None, &factories).unwrap();
+    assert_eq!(
+        case.provenance,
+        PresetNameProvenance::UserDisplayNameFactoryCaseVariant
+    );
+    assert_eq!(
+        case.case_insensitive_factory_match.as_deref(),
+        Some("Gold Finch")
+    );
+    let fallback = preset_display_name_provenance("Custom patch", None, None, &factories).unwrap();
+    assert_eq!(fallback.provenance, PresetNameProvenance::FallbackNoName);
+    assert_eq!(
+        fallback.source,
+        PresetDisplayNameSource::FallbackCustomPatch
+    );
+    let mismatched =
+        preset_display_name_provenance("Host clip label", Some("User bank name"), None, &factories)
+            .unwrap();
+    assert_eq!(
+        mismatched.source,
+        PresetDisplayNameSource::HostProvidedDisplayName
+    );
+    assert!(mismatched.display_differs_from_patch_token);
+    assert!(preset_display_name_provenance("", None, None, &factories).is_err());
+    assert!(preset_display_name_provenance("bad\nname", None, None, &factories).is_err());
+}
+
+#[test]
+fn patch_comparison_summary_exposes_context_counts_rows_and_omission() {
+    use crate::{
+        PatchComparisonChangedParameter, PatchComparisonContext, patch_comparison_summary,
+    };
+    let rows = vec![
+        PatchComparisonChangedParameter {
+            key: "filter1.cutoff".into(),
+            before: "3.098 kHz".into(),
+            after: "799.89 Hz".into(),
+        },
+        PatchComparisonChangedParameter {
+            key: "osc1.pos".into(),
+            before: "0.860".into(),
+            after: "0.500".into(),
+        },
+    ];
+    let summary = patch_comparison_summary(
+        PatchComparisonContext::PresetSelection,
+        5,
+        1,
+        0,
+        true,
+        &rows,
+    )
+    .unwrap();
+    assert_eq!(summary.omitted_scalar_change_count, 3);
+    assert!(
+        summary
+            .compact_text
+            .contains("preset identity, 5 scalars and 1 route changed")
+    );
+    assert!(summary.accessible_text.contains("filter1.cutoff"));
+    assert!(
+        summary
+            .accessible_text
+            .contains("3 additional scalar changes")
+    );
+
+    let undo =
+        patch_comparison_summary(PatchComparisonContext::UndoRedo, 1, 0, 0, false, &rows[..1])
+            .unwrap();
+    assert!(undo.compact_text.starts_with("undo comparison"));
+    let representation =
+        patch_comparison_summary(PatchComparisonContext::LoadedDraft, 0, 0, 0, false, &[]).unwrap();
+    assert!(representation.representation_only);
+    assert!(
+        patch_comparison_summary(PatchComparisonContext::UndoRedo, 0, 0, 0, false, &rows[..1])
+            .is_err()
+    );
+    assert!(
+        patch_comparison_summary(
+            PatchComparisonContext::LoadedDraft,
+            1,
+            0,
+            0,
+            false,
+            &[PatchComparisonChangedParameter {
+                key: "x".into(),
+                before: "".into(),
+                after: "1".into(),
+            }]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn fw51_fixture_preserves_display_name_provenance_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw51-preset-display-name-provenance.json"
+    ))
+    .expect("valid FW51 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/playable.rs"
+    );
+    let rows = fixture["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+    assert_eq!(rows[0]["provenance"], "FactoryAlias");
+    assert_eq!(rows[1]["displayName"], "Gold Finch");
+    assert_eq!(rows[2]["source"], "SelectedLibraryPreset");
+    assert_eq!(rows[3]["provenance"], "UserDisplayName");
+    assert_eq!(rows[4]["provenance"], "UserDisplayNameFactoryCaseVariant");
+    assert_eq!(rows[5]["provenance"], "FallbackNoName");
+    assert_eq!(rows[6]["displayDiffersFromPatchToken"], true);
+}
+
+#[test]
+fn fw52_fixture_preserves_patch_comparison_summary_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw52-patch-comparison-summary.json"
+    ))
+    .expect("valid FW52 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/editor.rs"
+    );
+    let rows = fixture["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["case"], "preset-selection");
+    assert_eq!(rows[0]["scalarChangeCount"], 6);
+    assert_eq!(rows[0]["routeChangeCount"], 1);
+    assert_eq!(rows[0]["presetIdentityChanged"], true);
+    assert!(
+        rows[0]["accessibleText"]
+            .as_str()
+            .unwrap()
+            .contains("filter1.cutoff changed from 3.098 kHz")
+    );
+    assert_eq!(rows[1]["case"], "undo-redo-snapshots");
+    assert_eq!(rows[1]["scalarChangeCount"], 1);
+    assert_eq!(
+        fixture["representationOnlyExample"]["representationOnly"],
+        true
+    );
+}
+
+#[test]
+fn enum_and_automation_lock_fallbacks_are_explicit_without_inventing_policy() {
+    use crate::{automation_lock_explanation, enum_choice_label_fallback};
+    let choices = ["restart", "legato", "reset-to-zero"];
+    let known = enum_choice_label_fallback("ENV1 retrigger", "legato", &choices).unwrap();
+    assert!(known.canonical);
+    assert_eq!(known.compact_text, "legato");
+    let unknown = enum_choice_label_fallback("ENV1 retrigger", "glide", &choices).unwrap();
+    assert!(!unknown.canonical);
+    assert_eq!(unknown.compact_text, "unknown choice: glide");
+    assert!(
+        unknown
+            .accessible_text
+            .contains("no nearest canonical label is invented")
+    );
+    assert!(enum_choice_label_fallback("ENV1 retrigger", "bad\nvalue", &choices).is_err());
+
+    let unlocked = automation_lock_explanation("filter1 cutoff", false, None).unwrap();
+    assert_eq!(unlocked.compact_text, "filter1 cutoff editable");
+    let reason =
+        automation_lock_explanation("filter1 cutoff", true, Some("lane automation is playing"))
+            .unwrap();
+    assert!(!reason.fallback_reason_used);
+    assert!(reason.compact_text.contains("lane automation is playing"));
+    let fallback = automation_lock_explanation("filter1 cutoff", true, None).unwrap();
+    assert!(fallback.fallback_reason_used);
+    assert!(
+        fallback
+            .accessible_text
+            .contains("did not supply a more specific")
+    );
+    assert!(automation_lock_explanation("filter1 cutoff", false, Some("bad")).is_err());
+}
+
+#[test]
+fn fw_fallback_fixture_preserves_enum_automation_lock_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/fw-fallback-enum-automation-lock.json"
+    ))
+    .expect("valid FW fallback fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(
+        fixture["runeCallSite"]["path"],
+        "experimental/rune/src/studio/forge/controls.rs"
+    );
+    assert_eq!(fixture["enumRows"][1]["canonical"], false);
+    assert!(
+        fixture["enumRows"][1]["accessibleText"]
+            .as_str()
+            .unwrap()
+            .contains("unknown stored choice")
+    );
+    assert_eq!(fixture["automationRows"][0]["state"], "Unlocked");
+    assert_eq!(fixture["automationRows"][2]["fallbackReasonUsed"], true);
+}

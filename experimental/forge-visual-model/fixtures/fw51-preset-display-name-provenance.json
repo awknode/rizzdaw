@@ -1,0 +1,127 @@
+{
+  "boundaries": [
+    "control/UI-thread provenance presentation only; no patch parsing, persistence, audio rendering or Studio/Rune mutation",
+    "exact factory alias does not prove unmodified sound identity",
+    "host-provided mismatched labels are exposed rather than silently conflated"
+  ],
+  "canonicalConstants": {
+    "customCollisionValidation": "rizz_vm::forge::browser::new_custom_preset_name rejects ASCII-case factory collisions for newly created custom presets",
+    "factoryLookup": "rizz_dsp::forge::presets::find is exact/case-sensitive",
+    "modificationBoundary": "FactoryModification remains the sound-identity comparison; this helper classifies display-name provenance only"
+  },
+  "fixture": "fw51-preset-display-name-provenance",
+  "negativeExamples": {
+    "emptyDisplay": "Displayed Forge preset name must be nonempty",
+    "lineBreakDisplay": "Displayed Forge preset name cannot contain a line break"
+  },
+  "rows": [
+    {
+      "accessibleText": "Gold Finch is an exact factory preset alias from patch preset token. The alias is display metadata, not proof that the current patch is unmodified.",
+      "case": "factory-patch-token",
+      "caseInsensitiveFactoryMatch": null,
+      "compactText": "factory alias · patch preset token",
+      "displayDiffersFromPatchToken": false,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "Gold Finch",
+      "exactFactoryMatch": true,
+      "patchPresetToken": "Gold Finch",
+      "provenance": "FactoryAlias",
+      "selectedLibraryName": null,
+      "source": "PatchPresetToken"
+    },
+    {
+      "accessibleText": "Gold Finch is an exact factory preset alias from patch preset token. The alias is display metadata, not proof that the current patch is unmodified.",
+      "case": "modified-factory-alias-remains-metadata",
+      "caseInsensitiveFactoryMatch": null,
+      "compactText": "factory alias · patch preset token",
+      "displayDiffersFromPatchToken": false,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "Gold Finch",
+      "exactFactoryMatch": true,
+      "patchPresetToken": "Gold Finch",
+      "provenance": "FactoryAlias",
+      "selectedLibraryName": null,
+      "source": "PatchPresetToken"
+    },
+    {
+      "accessibleText": "Gold Finch is an exact factory preset alias from selected library preset. The alias is display metadata, not proof that the current patch is unmodified.",
+      "case": "selected-factory-library-object",
+      "caseInsensitiveFactoryMatch": null,
+      "compactText": "factory alias · selected library preset",
+      "displayDiffersFromPatchToken": false,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "Gold Finch",
+      "exactFactoryMatch": true,
+      "patchPresetToken": "Gold Finch",
+      "provenance": "FactoryAlias",
+      "selectedLibraryName": "Gold Finch",
+      "source": "SelectedLibraryPreset"
+    },
+    {
+      "accessibleText": "User bank name is a user display name from patch preset token. It does not identify immutable factory content.",
+      "case": "custom-user-display-token",
+      "caseInsensitiveFactoryMatch": null,
+      "compactText": "user display name · patch preset token",
+      "displayDiffersFromPatchToken": false,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "User bank name",
+      "exactFactoryMatch": false,
+      "patchPresetToken": "User bank name",
+      "provenance": "UserDisplayName",
+      "selectedLibraryName": null,
+      "source": "PatchPresetToken"
+    },
+    {
+      "accessibleText": "gold finch is a user display name from patch preset token, not a factory alias: canonical factory lookup is exact and case-sensitive. The similarly cased factory preset is Gold Finch.",
+      "case": "case-variant-is-not-factory-alias",
+      "caseInsensitiveFactoryMatch": "Gold Finch",
+      "compactText": "user display name differing only by case from factory · patch preset token",
+      "displayDiffersFromPatchToken": false,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "gold finch",
+      "exactFactoryMatch": false,
+      "patchPresetToken": "gold finch",
+      "provenance": "UserDisplayNameFactoryCaseVariant",
+      "selectedLibraryName": null,
+      "source": "PatchPresetToken"
+    },
+    {
+      "accessibleText": "Custom patch is generated fallback text because no preset display name is stored.",
+      "case": "fallback-no-token",
+      "caseInsensitiveFactoryMatch": null,
+      "compactText": "no stored display name · generated fallback",
+      "displayDiffersFromPatchToken": false,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "Custom patch",
+      "exactFactoryMatch": false,
+      "patchPresetToken": null,
+      "provenance": "FallbackNoName",
+      "selectedLibraryName": null,
+      "source": "FallbackCustomPatch"
+    },
+    {
+      "accessibleText": "Host clip label is a user display name from host-provided display name. It does not identify immutable factory content. The displayed name differs from the patch preset token; do not silently conflate them.",
+      "case": "host-label-differs-from-token",
+      "caseInsensitiveFactoryMatch": null,
+      "compactText": "user display name · host-provided display name",
+      "displayDiffersFromPatchToken": true,
+      "displayDiffersFromSelectedLibrary": false,
+      "displayName": "Host clip label",
+      "exactFactoryMatch": false,
+      "patchPresetToken": "User bank name",
+      "provenance": "UserDisplayName",
+      "selectedLibraryName": null,
+      "source": "HostProvidedDisplayName"
+    }
+  ],
+  "runeCallSite": {
+    "expression": "text(identity.clone())",
+    "lineAtLocalRuneSource": 433,
+    "lineAtStudioPin875754": 433,
+    "path": "experimental/rune/src/studio/forge/playable.rs",
+    "readoutKeyPattern": "forge-play-title",
+    "symbol": "playable surface title"
+  },
+  "schema": 1,
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea"
+}

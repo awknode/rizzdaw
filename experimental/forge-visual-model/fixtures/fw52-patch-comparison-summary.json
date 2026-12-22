@@ -1,0 +1,96 @@
+{
+  "boundaries": [
+    "control/UI-thread presentation only; canonical DraftCompare remains the descriptor-aware difference calculation",
+    "helper does not parse patches, execute undo, mutate drafts or alter Studio/Rune",
+    "detail rows are bounded by the caller; omitted scalar differences remain explicit in counts"
+  ],
+  "canonicalSource": {
+    "calculation": "rizz_vm::forge::compare::DraftCompareView supplies descriptor-unit detail rows, scalar/route/rate-pattern counts and preset-identity state",
+    "helperRole": "patch_comparison_summary adapts those canonical results into reusable compact/accessibility summaries for loaded draft, preset or undo contexts without reparsing patches"
+  },
+  "fixture": "fw52-patch-comparison-summary",
+  "negativeExamples": {
+    "detailRowsExceedCount": "Patch comparison detail rows exceed the scalar change count",
+    "emptyRowText": "Patch comparison rows require nonempty key, before and after text"
+  },
+  "representationOnlyExample": {
+    "accessibleText": "loaded patch comparison: representation-only difference. No audible scalar, route, rate-pattern or preset-identity difference was supplied.",
+    "compactText": "loaded patch comparison · representation-only difference",
+    "representationOnly": true
+  },
+  "rows": [
+    {
+      "accessibleText": "preset comparison: preset identity, 6 scalars and 1 route changed. Details: filter1.cutoff changed from 3.098 kHz to 799.89 Hz; osc1.pos changed from 0.860 to 0.500; osc1.table changed from Clay Whistle to Basic; filter1.resonance changed from 0.120 to 0.350. 2 additional detail rows are present in structured data.",
+      "canonicalDraftCompareStatus": "Inspecting loaded patch · preset identity, 6 scalars and 1 route changed",
+      "case": "preset-selection",
+      "compactText": "preset comparison · preset identity, 6 scalars and 1 route changed",
+      "detailRows": [
+        {
+          "after": "799.89 Hz",
+          "before": "3.098 kHz",
+          "key": "filter1.cutoff"
+        },
+        {
+          "after": "0.500",
+          "before": "0.860",
+          "key": "osc1.pos"
+        },
+        {
+          "after": "Basic",
+          "before": "Clay Whistle",
+          "key": "osc1.table"
+        },
+        {
+          "after": "0.350",
+          "before": "0.120",
+          "key": "filter1.resonance"
+        },
+        {
+          "after": "1/8T",
+          "before": "1/4",
+          "key": "lfo1.sync"
+        },
+        {
+          "after": "0.320",
+          "before": "0.060",
+          "key": "matrix.1.depth"
+        }
+      ],
+      "omittedScalarChangeCount": 0,
+      "presetIdentityChanged": true,
+      "ratePatternChangeCount": 0,
+      "representationOnly": false,
+      "routeChangeCount": 1,
+      "scalarChangeCount": 6
+    },
+    {
+      "accessibleText": "undo comparison: 1 scalar and 0 routes changed. Details: osc1.pos changed from 0.800 to 0.750.",
+      "canonicalDraftCompareStatus": "Inspecting loaded patch · 1 scalar and 0 routes changed",
+      "case": "undo-redo-snapshots",
+      "compactText": "undo comparison · 1 scalar and 0 routes changed",
+      "detailRows": [
+        {
+          "after": "0.750",
+          "before": "0.800",
+          "key": "osc1.pos"
+        }
+      ],
+      "omittedScalarChangeCount": 0,
+      "presetIdentityChanged": false,
+      "ratePatternChangeCount": 0,
+      "representationOnly": false,
+      "routeChangeCount": 0,
+      "scalarChangeCount": 1
+    }
+  ],
+  "runeCallSite": {
+    "lineAtLocalRuneSource": 429,
+    "lineAtStudioPin875754": 544,
+    "path": "experimental/rune/src/studio/forge/editor.rs",
+    "readoutKeyPattern": "forge-compare-surface",
+    "symbol": "compare_surface"
+  },
+  "schema": 1,
+  "studioConsumerPin": "875754ee96447c7c7c05dc4c56e8f983c33d70ea",
+  "unchangedDraftCompareAvailable": false
+}
