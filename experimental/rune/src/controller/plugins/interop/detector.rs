@@ -92,8 +92,8 @@ fn signal(ctl: &mut Controller, track: TrackId, amplitude: f32) -> Result<()> {
     ctl.set_pan(track, -1.)
 }
 
-// Only the owner is audible. The muted source supplies [0.5, 0] pre-fader
-// and silence post-fader. The mono detector sees the average; stereo takes
+// Only the owner is audible. The muted sources supply [0.5, 0] or [0.375, 0]
+// pre-fader and silence post-fader. Mono sees the average; stereo takes
 // the larger magnitude. Sample well inside each automated gain plateau.
 fn verify_export(ctl: &Controller, multiplier: f32) -> Result<()> {
     let mut wav = hound::WavReader::open(ctl.export_wav()?)?;
@@ -267,7 +267,94 @@ fn journey(root: &Path, cache: &ScanCache, plugin: &str, width: usize) -> Result
     assert!(ctl.undo()?);
     active(&mut ctl, true)?;
     check(&ctl, Some(Tap::PreFader))?;
-    verify_export(&ctl, attenuation)
+    verify_export(&ctl, attenuation)?;
+
+    // Two eligible inputs with identical labels. Replacing the source keeps
+    // the physical bus, so the running processor must never go offline.
+    let other = ctl.add_track("Detector input")?;
+    signal(&mut ctl, other, 0.375)?;
+    ctl.set_mute(other, true)?;
+    active(&mut ctl, true)?;
+    let before = ctl.project().clone();
+    let rev = ctl.document_revision();
+    ctl.adopt_scan(ScanCache::new());
+    assert!(route(&mut ctl, Some(other), Tap::PreFader).is_err());
+    assert!(Arc::ptr_eq(ctl.project(), &before));
+    assert_eq!(ctl.document_revision(), rev);
+    ctl.adopt_scan(cache.clone());
+    route(&mut ctl, Some(other), Tap::PreFader)?;
+    let replaced = ctl.project().clone();
+    let multiplier = if width == 1 { 0.8125 } else { 0.625 };
+    let replacement = |ctl: &Controller| -> Result<()> {
+        let track = ctl.project().track(owner).context("Missing owner")?;
+        assert_eq!(
+            Patch::read(track).map_err(anyhow::Error::msg)?.device_keys,
+            [DeviceKey {
+                device,
+                source: other,
+                tap: Tap::PreFader
+            }]
+        );
+        assert_eq!(
+            Lanes::read(track)
+                .map_err(anyhow::Error::msg)?
+                .lanes
+                .as_slice(),
+            std::slice::from_ref(&lane)
+        );
+        assert_eq!(binding(ctl.project(), device, plugin)?.0, instance);
+        Ok(())
+    };
+    assert!(ctl.plugin_live(instance));
+    replacement(&ctl)?;
+    verify_export(&ctl, multiplier)?;
+    assert!(ctl.undo()?);
+    assert!(ctl.plugin_live(instance));
+    assert!(Arc::ptr_eq(ctl.project(), &before));
+    check(&ctl, Some(Tap::PreFader))?;
+    assert!(
+        ctl.set_effect_key(rev, owner, device, instance, Some(other), Tap::PreFader)
+            .is_err()
+    );
+    verify_export(&ctl, attenuation)?;
+    assert!(ctl.redo()?);
+    assert!(ctl.plugin_live(instance));
+    assert!(Arc::ptr_eq(ctl.project(), &replaced));
+    replacement(&ctl)?;
+    verify_export(&ctl, multiplier)?;
+
+    // Undo before polling retirement. An empty scan at rebind time leaves
+    // the latest saved edge offline. Restoring the cache is not consent.
+    route(&mut ctl, None, Tap::PreFader)?;
+    assert!(!ctl.plugin_live(instance));
+    ctl.adopt_scan(ScanCache::new());
+    assert!(ctl.undo()?);
+    let latest = ctl.document_revision();
+    let started = std::time::Instant::now();
+    while ctl.needs_plugin_poll() {
+        let message = ctl.poll_plugins();
+        ensure!(
+            started.elapsed().as_secs() < 4,
+            "Retirement pending: {message:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(ctl.document_revision(), latest);
+    assert_eq!(ctl.offline_inserts(), 1);
+    replacement(&ctl)?;
+    assert!(ctl.export_wav().is_err());
+    let offline = Controller::open_preserving(&ctl.save_copy()?, true)?;
+    replacement(&offline)?;
+    assert_eq!(offline.offline_inserts(), 1);
+    ctl.adopt_scan(cache.clone());
+    assert!(ctl.redo()?);
+    check(&ctl, None)?;
+    assert!(ctl.undo()?);
+    replacement(&ctl)?;
+    assert!(!ctl.plugin_live(instance));
+    ctl.activate_effect(device)?;
+    active(&mut ctl, true)?;
+    verify_export(&ctl, multiplier)
 }
 
 #[test]
