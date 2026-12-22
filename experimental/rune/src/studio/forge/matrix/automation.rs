@@ -9,15 +9,25 @@ use rizz_engine::{
 #[cfg(feature = "workspace-experimental")]
 #[path = "automation/precision.rs"]
 mod precision;
+#[path = "automation/region.rs"]
+mod region;
+
+// A shift or scale can empty the playhead bar. In both cases at least one
+// point remains after the playhead, so Next is a stable precision stop.
+const AFTER_TIME_EDIT: &str = if cfg!(feature = "workspace-experimental") {
+    "next"
+} else {
+    "write"
+};
 
 pub(super) fn height(rows: usize) -> f32 {
     if rows == 0 {
         0.
     } else {
         let lines = if cfg!(feature = "workspace-experimental") {
-            2.
+            3.
         } else {
-            1.
+            2.
         };
         MATRIX_SECTION_SPACING + 28. + 36. * lines * rows as f32
     }
@@ -160,14 +170,7 @@ impl Address {
             return face;
         }
         dock.button(face, key, move |s, tx| {
-            // Both actions become unavailable after success. Next is now
-            // guaranteed to have a destination on the precision strip.
-            let focus = if cfg!(feature = "workspace-experimental") {
-                "next"
-            } else {
-                "write"
-            };
-            self.commit(s, tx, focus, |ctl, target| {
+            self.commit(s, tx, AFTER_TIME_EDIT, |ctl, target| {
                 ctl.shift_matrix_depth_bar(target, slot as u8, tick, copy)
             });
         })
@@ -206,7 +209,7 @@ pub(super) fn view(
         None
     };
     let title = reason.map(str::to_owned).unwrap_or_else(|| {
-        format!("Depth automation · tick {tick} · ±1% · Copy / move one bar forward")
+        format!("Depth automation · tick {tick} · ±1% · Bar starts at playhead")
     });
     let mut body = col()
         .size(w, height(view.rows.len()) - MATRIX_SECTION_SPACING)
@@ -325,6 +328,7 @@ pub(super) fn view(
         {
             body = body.child(precision::strip(s, address, points, manual, reason, dock));
         }
+        body = body.child(region::strip(address, points, bar_reason, dock));
     }
     body
 }
