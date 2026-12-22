@@ -14,6 +14,12 @@ use super::{Palette, Studio, browser, fx, mix};
 use rizzdaw_rune::design::tooltip;
 use rune::{Cx, El, SharedWindowSpec, Tx};
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "float/group.rs"]
+mod group;
+#[cfg(feature = "workspace-experimental")]
+pub(crate) use group::{GroupState, detached_page};
+
 // Studio overrides Rune's default "main" key with App::window_key in bin/studio.rs.
 const PRIMARY_KEY: &str = "studio-main";
 
@@ -46,6 +52,8 @@ impl Panel {
     pub fn floated(self, s: &Studio) -> bool {
         match self {
             Panel::Mixer => s.layout.float_mixer,
+            #[cfg(feature = "workspace-experimental")]
+            Panel::Devices if s.float_group.joined() => true,
             Panel::Devices => s.layout.float_devices,
             Panel::Editor => s.layout.float_editor,
             Panel::Browser => s.layout.float_browser,
@@ -81,6 +89,8 @@ impl Panel {
         }
     }
     pub(crate) fn from_window_key(key: Option<&str>) -> Option<Panel> {
+        #[cfg(feature = "workspace-experimental")]
+        let key = key.map(group::base_key);
         Panel::all().into_iter().find(|p| Some(p.key()) == key)
     }
 }
@@ -132,6 +142,10 @@ fn store_placement(layout: &mut Layout, key: Option<&str>, saved: SavedPlacement
 
 /// Only the primary window can consume the one-shot startup fit.
 pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &mut Tx) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if tx.window_key() != Some(PRIMARY_KEY) && !group::current(s, tx.window_key()) {
+        return false;
+    }
     if tx.window_key() == Some(PRIMARY_KEY) {
         super::fit::on_placement(s, &placement, tx);
     }
@@ -141,6 +155,8 @@ pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &m
 
 /// Reopen panels that were floating when the app last quit. Runs once from poll.
 pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
+    #[cfg(feature = "workspace-experimental")]
+    group::reconcile(s);
     if s.layout.floats_restored {
         return;
     }
@@ -153,6 +169,10 @@ pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
         return;
     }
     for panel in Panel::all() {
+        #[cfg(feature = "workspace-experimental")]
+        if s.float_handles.contains_key(group::owner(s, panel).key()) {
+            continue;
+        }
         if panel.floated(s) {
             // float() re-reads the flag and only focuses, so clear first.
             panel.set_floated(s, false);
@@ -163,6 +183,9 @@ pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
 
 fn view_for(panel: Panel) -> fn(&Studio, &mut Cx<Studio>) -> El {
     match panel {
+        #[cfg(feature = "workspace-experimental")]
+        Panel::Mixer => group::view,
+        #[cfg(not(feature = "workspace-experimental"))]
         Panel::Mixer => mixer_view,
         Panel::Devices => devices_view,
         Panel::Editor => editor_view,
@@ -174,6 +197,7 @@ fn configure_help(s: &Studio, cx: &mut Cx<Studio>) {
     cx.help_look(s.direction().tokens().help_look());
 }
 
+#[cfg(not(feature = "workspace-experimental"))]
 fn mixer_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     configure_help(s, cx);
     let (w, h) = cx.window_size();
@@ -181,6 +205,10 @@ fn mixer_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 fn devices_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if !group::current(s, cx.window_key()) || s.float_group.joined() {
+        return rune::el();
+    }
     configure_help(s, cx);
     let (w, h) = cx.window_size();
     frame(s, w, h, Panel::Devices, fx::view(s, w, h - 32.))
@@ -251,6 +279,10 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
 }
 
 fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
+    #[cfg(feature = "workspace-experimental")]
+    if !s.layout.float_mixer || !group::current(s, tx.window_key()) {
+        return false;
+    }
     let finished = mix::poll(s, tx);
     // Strip-meter ballistics advance inside the view build, which only re-runs
     // when this window repaints. The main window's playback loop updates the
@@ -279,10 +311,12 @@ fn poll_for(panel: Panel) -> fn(&mut Studio, f64, &mut Tx) -> bool {
     }
 }
 
+#[cfg(not(feature = "workspace-experimental"))]
 fn close_mixer(s: &mut Studio, _tx: &mut Tx) {
     Panel::Mixer.set_floated(s, false);
     s.layout.mark();
 }
+#[cfg(not(feature = "workspace-experimental"))]
 fn close_devices(s: &mut Studio, _tx: &mut Tx) {
     Panel::Devices.set_floated(s, false);
     s.layout.mark();
@@ -299,7 +333,11 @@ fn close_browser(s: &mut Studio, _tx: &mut Tx) {
 
 fn close_for(panel: Panel) -> fn(&mut Studio, &mut Tx) {
     match panel {
+        #[cfg(feature = "workspace-experimental")]
+        Panel::Mixer | Panel::Devices => group::close,
+        #[cfg(not(feature = "workspace-experimental"))]
         Panel::Mixer => close_mixer,
+        #[cfg(not(feature = "workspace-experimental"))]
         Panel::Devices => close_devices,
         Panel::Editor => close_editor,
         Panel::Browser => close_browser,
@@ -309,7 +347,13 @@ fn close_for(panel: Panel) -> fn(&mut Studio, &mut Tx) {
 /// Detach `panel` into its own window, or focus the window when already floating.
 pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     if panel.floated(s) {
-        tx.focus_window(panel.key());
+        #[cfg(feature = "workspace-experimental")]
+        let panel = group::owner(s, panel);
+        tx.focus_window(
+            s.float_handles
+                .get(panel.key())
+                .map_or(panel.key(), rune::WindowHandle::key),
+        );
         return;
     }
     #[cfg(feature = "workspace-experimental")]
@@ -318,16 +362,28 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     }
     panel.set_floated(s, true);
     s.layout.mark();
-    let mut spec = SharedWindowSpec::new(panel.key(), panel.title(), (920., 640.), view_for(panel))
+    #[cfg(feature = "workspace-experimental")]
+    let key = group::open_key(s, panel);
+    #[cfg(not(feature = "workspace-experimental"))]
+    let key = panel.key();
+    let mut spec = SharedWindowSpec::new(key, panel.title(), (920., 640.), view_for(panel))
         .poll(poll_for(panel))
-        .on_key(crate::studio_key)
-        .on_key_capture(crate::studio_key_capture)
-        .on_key_up_capture(|s, event, tx| {
-            crate::forge::keybed::physical_up(s, event, tx) || crate::typing::up(s, event, tx)
-        })
-        .on_focus(|s, focused, _| crate::typing::focus(s, focused))
         .on_placement(record_placement)
         .on_close(close_for(panel));
+    #[cfg(feature = "workspace-experimental")]
+    {
+        spec = group::configure(spec, panel);
+    }
+    #[cfg(not(feature = "workspace-experimental"))]
+    {
+        spec = spec
+            .on_key(crate::studio_key)
+            .on_key_capture(crate::studio_key_capture)
+            .on_key_up_capture(|s, event, tx| {
+                crate::forge::keybed::physical_up(s, event, tx) || crate::typing::up(s, event, tx)
+            })
+            .on_focus(|s, focused, _| crate::typing::focus(s, focused));
+    }
     if let Some(saved) = panel.placement(s) {
         spec = spec.window_placement(decode_placement(saved));
     }
@@ -339,6 +395,11 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
 /// (which re-docks through `on_close`) when floating. When the float is already
 /// open but its handle was lost (older session restore), falls back to focusing it.
 pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
+    #[cfg(feature = "workspace-experimental")]
+    if panel == Panel::Devices && s.float_group.joined() {
+        group::redock_devices(s);
+        return;
+    }
     if panel.floated(s) {
         if let Some(handle) = s.float_handles.get(panel.key()) {
             handle.close();
