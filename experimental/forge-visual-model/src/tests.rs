@@ -909,3 +909,70 @@ fn fwa_canonical_macro_strip_oracle_matches_golden_vectors() {
         assert_eq!(descriptor.normalize(0.0), Some(0.0));
     }
 }
+
+#[test]
+fn fw7_fixture_preserves_filter_response_curves_and_boundaries() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw7-filter-response-curves.json"))
+            .expect("valid FW7 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["caseCount"], 90);
+    assert_eq!(fixture["cases"].as_array().unwrap().len(), 90);
+    assert_eq!(fixture["axis"]["points"], 128);
+    assert_eq!(fixture["axis"]["minHz"], 20.0);
+    assert_eq!(fixture["axis"]["maxHz"], 20_000.0);
+    assert_eq!(fixture["axis"]["rangeDb"], 36.0);
+    let frequencies = fixture["axis"]["frequenciesHz"].as_array().unwrap();
+    assert_eq!(frequencies.len(), 128);
+    assert_eq!(frequencies[0], 20.0);
+    assert_eq!(frequencies[127], 20_000.0);
+    assert_eq!(fixture["canonical48Oracle"]["sampleBitsMismatched"], 0);
+    assert_eq!(fixture["canonical48Oracle"]["peakBitsEqual"], true);
+
+    let cases = fixture["cases"].as_array().unwrap();
+    let case = |id: &str| {
+        cases
+            .iter()
+            .find(|case| case["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    assert_eq!(case("mode-low-resonance-0.9")["peakDb"], 13.718639373779297);
+    assert_eq!(case("mode-high-resonance-0.5")["peakDb"], 3.229649305343628);
+    assert_eq!(case("mode-peak-resonance-0.5")["peakDb"], 8.606639862060547);
+    assert_eq!(
+        case("mode-comb-resonance-0.9")["peakDb"],
+        18.562171936035156
+    );
+    assert_eq!(
+        case("mode-formant-resonance-0.5")["peakDb"],
+        0.2212839275598526
+    );
+    assert_eq!(case("cutoff-low-20hz")["peakX"], 0.0);
+    assert_eq!(case("cutoff-low-20000hz")["peakX"], 0.9921259880065918);
+    assert_eq!(case("cascade-low-false")["peakDb"], 3.2304346561431885);
+    assert_eq!(case("cascade-low-true")["peakDb"], 6.460874080657959);
+    assert_eq!(case("comb-negative-false")["peakX"], 1.0);
+    assert_eq!(case("comb-negative-true")["peakX"], 0.4645669162273407);
+    assert_ne!(
+        case("formant-vowel-0")["samples"],
+        case("formant-vowel-1")["samples"]
+    );
+    assert_ne!(
+        case("rate-low-44100")["samples"],
+        case("rate-low-96000")["samples"]
+    );
+    assert_eq!(case("off-48000")["peakDb"], serde_json::Value::Null);
+    assert!(
+        case("off-48000")["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|sample| *sample == 0.0)
+    );
+
+    let witness = &fixture["nonlinearityWitness"];
+    assert_eq!(witness["maxAbsDbDifference"], 1.0447939531438877);
+    assert_eq!(witness["smallImpulsePeakDb"], 39.21891962894523);
+    assert_eq!(witness["largeImpulsePeakDb"], 38.17418506227615);
+    assert_eq!(fixture["unavailable"].as_array().unwrap().len(), 6);
+}
