@@ -18,7 +18,7 @@ mod workspace_ui;
 
 use design::{CAPTION, Direction};
 use rune::tok::space::{S2, S6};
-use rune::{Cx, El, col, text};
+use rune::{Cx, El, col, row, text};
 use workspace_ui::cloud::{CloudHost, CloudIntent, CloudModel, CloudSize, CloudUi, GrainVoice};
 use workspace_ui::precision::{PrecisionControl, PrecisionHost, PrecisionIntent, PrecisionUi};
 use workspace_ui::eq::{EqBand, EqHost, EqIntent, EqModel, EqUi};
@@ -145,6 +145,7 @@ impl Default for Preview {
                 close: true,
             },
             focus: 0,
+            strip_width: 1500.0,
             overflow_open: false,
             open_menu: None,
             menu_cursor: 0,
@@ -616,7 +617,13 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
         .key("wui-preview")
         .fill(t.background)
         .child(workspace_ui::menu::bar::<Preview>(s, t))
-        .child(workspace_ui::strip::view::<Preview>(s, t));
+        .child(
+            row()
+                .key("wui-toolbar")
+                .center_y()
+                .child(workspace_ui::strip::view::<Preview>(s, t))
+                .child(workspace_ui::create_track::view::<Preview>(s, _cx, t, &s.create_tracks[0], "wui-ct-ct-trigger")),
+        );
     if !s.log.is_empty() {
         let mut log = col().padding(S6).gap(S2 / 2.0).child(
             text("Emitted intents").font(CAPTION).color(t.secondary),
@@ -652,7 +659,6 @@ fn view(s: &Preview, _cx: &mut Cx<Preview>) -> El {
     root = root.child(workspace_ui::preset_switcher::view::<Preview>(s, _cx, t, &s.preset_switchers[0]));
     root = root.child(workspace_ui::automation_list::view::<Preview>(s, _cx, t, &s.automation_lists[0]));
     root = root.child(workspace_ui::arp_lane::view::<Preview>(s, _cx, t, &s.arp_lanes[0]));
-    root = root.child(workspace_ui::create_track::view::<Preview>(s, _cx, t, &s.create_tracks[0], "wui-ct-ct-trigger"));
     root = root.child(workspace_ui::progress_list::view::<Preview>(s, _cx, t, &s.progress_lists[0]));
     // The dropdown overlay mounts last: paint and hit order above the bar.
     root.child(workspace_ui::menu::overlay::<Preview>(s, t))

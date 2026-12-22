@@ -4687,3 +4687,70 @@ fn uiw35_no_model_writes() {
     rt.frame(0.016);
     assert_eq!(rt.state.create_tracks[0], before, "model never mutated — creation is the host's");
 }
+
+// ---------------------------------------------------------------------
+// UIW36: create-track chooser in the overflow toolbar at all scales.
+
+fn grow_long_tabs(rt: &mut Runtime<Preview>, count: usize) {
+    rt.update(|s, _tx| {
+        s.chrome.tabs = (1..=count).map(|i| {
+            crate::workspace_ui::Tab::new(&format!("t{i}"), &format!("Tab number {i} with a deliberately long localized-style title"))
+        }).collect();
+        s.chrome.active = Some("t1".into());
+        s.chrome.focus = 0;
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
+#[test]
+fn uiw36_chooser_usable_in_toolbar_at_all_scales() {
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut rt = tall_runtime(scale);
+        grow_long_tabs(&mut rt, 13);
+        // Chooser present in the toolbar row alongside the overflow strip.
+        assert!(rt.find("wui-toolbar").is_some(), "scale {scale}: toolbar row");
+        assert!(rt.find("wui-overflow").is_some(), "scale {scale}: overflow control present");
+        // Trigger element geometry: honestly inside the viewport — never
+        // clipped off the right edge by the long tab strip.
+        let rect = rt.elements().iter()
+            .find(|e| e.key.as_deref() == Some("wui-ct-ct-trigger"))
+            .unwrap_or_else(|| panic!("scale {scale}: trigger mounted"))
+            .rect;
+        let vw = 1920.0; // logical viewport — harness clip bounds are scale-independent
+        assert!(rect[0] + rect[2] <= vw + 1.0, "scale {scale}: trigger not clipped horizontally: rect {rect:?} viewport {vw}");
+        // Pointer path: click opens, choose exact kind.
+        let before = rt.state.log.len();
+        rt.click("wui-ct-ct-trigger");
+        rt.frame(0.016);
+        assert!(rt.state.create_track_ui.open, "scale {scale}: opens");
+        rt.click("wui-ct-ct-kind-strings");
+        rt.frame(0.016);
+        assert!(rt.state.log[before..].iter().any(|l| l.contains("CreateRequested") && l.contains("strings")), "scale {scale}: exact kind through pointer");
+    }
+}
+
+#[test]
+fn uiw36_keyboard_reveal_alongside_overflow() {
+    let mut rt = tall_runtime(1.5);
+    grow_long_tabs(&mut rt, 13);
+    // Keyboard: focus trigger, Enter opens, arrows+Enter choose.
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-trigger", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.create_track_ui.open, "keyboard opens at 150%");
+    rt.update(|_s, tx| tx.focus("wui-ct-ct-popover", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    rt.frame(0.016);
+    assert!(rt.state.log.iter().any(|l| l.contains("CreateRequested") && l.contains("strings")), "keyboard reveal+choose at 150%");
+    // Tab overflow keyboard reveal unaffected by the chooser sharing the row.
+    rt.click("wui-overflow");
+    rt.frame(0.016);
+    assert!(rt.state.chrome.overflow_open, "tab overflow still opens");
+    rt.click("wui-of-t13");
+    rt.frame(0.016);
+    assert_eq!(rt.state.chrome.active.as_deref(), Some("t13"), "overflow reveal exact");
+}
