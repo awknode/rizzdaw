@@ -81,13 +81,26 @@ impl Studio {
     }
 
     pub fn save_current(&mut self, tx: &mut Tx) {
-        if let Some(target) = &mut self.target {
-            self.notice = match target.save(&mut self.song.ctl) {
-                Ok(()) => "Saved project".into(),
-                Err(e) => format!("Save failed: {e:#} · use Save as"),
-            };
-        } else {
+        if self.target.is_none() {
             save_dialog(self, tx, false);
+        } else {
+            self.save_in_place();
+        }
+    }
+
+    fn save_in_place(&mut self) -> bool {
+        let Some(target) = &mut self.target else {
+            return false;
+        };
+        match target.save(&mut self.song.ctl) {
+            Ok(()) => {
+                self.notice = "Saved project".into();
+                true
+            }
+            Err(e) => {
+                self.notice = format!("Save failed: {e:#} · use Save as");
+                false
+            }
         }
     }
     pub fn freeze_track(&mut self) {
@@ -533,6 +546,8 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
     let session_id = s.session_id;
     let continuing = intent == SaveIntent::SaveAndContinue;
     let pending = s.prompt.clone();
+    let revision = s.song.ctl.document_revision();
+    let source = s.song.ctl.source().to_owned();
     tx.save_file(options, move |s: &mut Studio, answer, tx| {
         // A newer Close/Open/Quit request can replace the decision even when
         // the document hasn't changed. Never consume the newer request.
@@ -576,6 +591,13 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
         };
         if intent == SaveIntent::New {
             s.request(Transition::New(path, template), tx);
+            return;
+        }
+        // A chooser can outlive edits in another window. Undo can restore
+        // the same snapshot; a successful Save As can change just the source.
+        // Neither lets an old reply retarget this project or approve closing it.
+        if revision != s.song.ctl.document_revision() || source != s.song.ctl.source() {
+            s.notice = "Project changed while choosing a destination · retry Save".into();
             return;
         }
         match s.song.ctl.save_as_verified(&path) {
@@ -633,15 +655,18 @@ pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 /// without a save target yet — never-saved or interchange format — need the
 /// save-then-continue dialog, whose callback expects this pending prompt.
 pub(crate) fn save_and_continue(s: &mut Studio, tx: &mut Tx) {
-    if s.target.is_some() {
-        s.save_current(tx);
-        if !s.dirty()
-            && let Some(action) = s.prompt.take()
-        {
-            s.proceed(action, tx);
-        }
-    } else {
+    if s.prompt.is_none() {
+        return;
+    }
+    if s.target.is_none() {
         choose_project(s, tx, SaveIntent::SaveAndContinue);
+    } else if s.save_in_place()
+        && !s.dirty()
+        && let Some(action) = s.prompt.take()
+    {
+        // A clean undo stack alone doesn't prove the file still exists or
+        // that SaveTarget accepted the current generation.
+        s.proceed(action, tx);
     }
 }
 
@@ -704,6 +729,10 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
         .fill(p.bg.alpha(0.72))
         .child(dialog)
 }
+
+#[cfg(test)]
+#[path = "session/interruption_tests.rs"]
+mod interruption_tests;
 
 #[cfg(test)]
 mod tests {
