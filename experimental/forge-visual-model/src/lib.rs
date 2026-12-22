@@ -734,5 +734,162 @@ pub fn measure_dynamics_meter_vector(sample_rate_hz: u32) -> Option<DynamicsMete
     })
 }
 
+pub const TRANSFER_PLOT_SAMPLE_COUNT: usize = 65;
+pub const FW4B_SAMPLE_RATE_HZ: u32 = 48_000;
+pub const FW4B_FOLDS: f32 = 2.5;
+pub const FW4B_SYMMETRY: f32 = 0.0;
+pub const FW4B_DAMP_HZ: f32 = 14_000.0;
+pub const FW4B_MIX: f32 = 1.0;
+pub const MOUNT_CURVE_DEFAULT_DRIVE: f32 = 0.45;
+pub const MOUNT_CURVE_DEFAULT_SYMMETRY: f32 = 0.5;
+
+/// Input x coordinate used by upstream `mountCurve`: 65 points inclusive over
+/// `[-1, 1]`.
+pub fn transfer_plot_input(index: usize) -> Option<f32> {
+    if index >= TRANSFER_PLOT_SAMPLE_COUNT {
+        return None;
+    }
+    Some(-1.0 + 2.0 * index as f32 / (TRANSFER_PLOT_SAMPLE_COUNT - 1) as f32)
+}
+
+/// Upstream generic `mountCurve` default sampler mathematics. This is
+/// presentation math for comparison only; it is not a wavefolder model.
+pub fn mount_curve_default_sample(x: f32, drive: f32, symmetry: f32) -> f32 {
+    let driven = 1.0 + drive * 6.0;
+    ((x + (symmetry - 0.5) * 0.6) * driven).tanh() / driven.tanh()
+}
+
+fn measure_wavefolder_step_sample(topology: usize, x: f32) -> Option<f32> {
+    use manifold_pack_fx::wavefolder::{DEFAULTS, NUM_TOPOLOGIES, Wavefolder};
+
+    if topology >= NUM_TOPOLOGIES || !x.is_finite() {
+        return None;
+    }
+    let mut initial = DEFAULTS;
+    initial[0] = topology as f32;
+    initial[1] = FW4B_FOLDS;
+    initial[2] = FW4B_SYMMETRY;
+    initial[3] = FW4B_DAMP_HZ;
+    initial[4] = FW4B_MIX;
+    let mut processor = Wavefolder::new(FW4B_SAMPLE_RATE_HZ as f32, initial);
+    processor.reset();
+    let input = [0.0, x];
+    let mut left = [0.0; 2];
+    let mut right = [0.0; 2];
+    processor.process_planar([&input, &input], [&mut left, &mut right]);
+    Some(left[1])
+}
+
+fn measure_wavefolder_ramp_sample(topology: usize, x: f32) -> Option<f32> {
+    use manifold_pack_fx::wavefolder::{DEFAULTS, NUM_TOPOLOGIES, Wavefolder};
+
+    if topology >= NUM_TOPOLOGIES || !x.is_finite() {
+        return None;
+    }
+    let mut initial = DEFAULTS;
+    initial[0] = topology as f32;
+    initial[1] = FW4B_FOLDS;
+    initial[2] = FW4B_SYMMETRY;
+    initial[3] = FW4B_DAMP_HZ;
+    initial[4] = FW4B_MIX;
+    let mut processor = Wavefolder::new(FW4B_SAMPLE_RATE_HZ as f32, initial);
+    processor.reset();
+    const FRAMES: usize = 64;
+    let input: Vec<f32> = (0..FRAMES)
+        .map(|index| x * index as f32 / (FRAMES - 1) as f32)
+        .collect();
+    let mut left = vec![0.0; FRAMES];
+    let mut right = vec![0.0; FRAMES];
+    processor.process_planar([&input, &input], [&mut left, &mut right]);
+    left.last().copied()
+}
+
+fn sign_nonzero(value: f32) -> i8 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Controlled input/output measurements of the real upstream wavefolder at
+/// the same sample coordinates used by `mountCurve`. These are not raw
+/// memoryless `fold_raw` values: the real processor includes anti-aliasing,
+/// DC blocking, tone damping, smoothing and history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WavefolderTransferVector {
+    pub topology: usize,
+    pub sample_rate_hz: u32,
+    pub folds: f32,
+    pub symmetry: f32,
+    pub damp_hz: f32,
+    pub mix: f32,
+    pub input: [f32; TRANSFER_PLOT_SAMPLE_COUNT],
+    pub ui_default_output: [f32; TRANSFER_PLOT_SAMPLE_COUNT],
+    pub step_output: [f32; TRANSFER_PLOT_SAMPLE_COUNT],
+    pub ramp_output: [f32; TRANSFER_PLOT_SAMPLE_COUNT],
+    pub max_abs_ui_step_delta: f32,
+    pub ui_step_sign_mismatch_count: usize,
+    pub max_abs_step_ramp_delta: f32,
+    pub path_dependent_sample_count: usize,
+    pub raw_static_transfer_available: bool,
+}
+
+pub fn measure_wavefolder_transfer_vector(topology: usize) -> Option<WavefolderTransferVector> {
+    if topology >= manifold_pack_fx::wavefolder::NUM_TOPOLOGIES {
+        return None;
+    }
+    let mut input = [0.0; TRANSFER_PLOT_SAMPLE_COUNT];
+    let mut ui_default_output = [0.0; TRANSFER_PLOT_SAMPLE_COUNT];
+    let mut step_output = [0.0; TRANSFER_PLOT_SAMPLE_COUNT];
+    let mut ramp_output = [0.0; TRANSFER_PLOT_SAMPLE_COUNT];
+    let mut max_abs_ui_step_delta = 0.0f32;
+    let mut ui_step_sign_mismatch_count = 0usize;
+    let mut max_abs_step_ramp_delta = 0.0f32;
+    let mut path_dependent_sample_count = 0usize;
+    for index in 0..TRANSFER_PLOT_SAMPLE_COUNT {
+        let x = transfer_plot_input(index)?;
+        let ui =
+            mount_curve_default_sample(x, MOUNT_CURVE_DEFAULT_DRIVE, MOUNT_CURVE_DEFAULT_SYMMETRY);
+        let step = measure_wavefolder_step_sample(topology, x)?;
+        let ramp = measure_wavefolder_ramp_sample(topology, x)?;
+        input[index] = x;
+        ui_default_output[index] = ui;
+        step_output[index] = step;
+        ramp_output[index] = ramp;
+        max_abs_ui_step_delta = max_abs_ui_step_delta.max((ui - step).abs());
+        if sign_nonzero(ui) != 0
+            && sign_nonzero(step) != 0
+            && sign_nonzero(ui) != sign_nonzero(step)
+        {
+            ui_step_sign_mismatch_count += 1;
+        }
+        let path_delta = (step - ramp).abs();
+        max_abs_step_ramp_delta = max_abs_step_ramp_delta.max(path_delta);
+        if path_delta > 0.0001 {
+            path_dependent_sample_count += 1;
+        }
+    }
+    Some(WavefolderTransferVector {
+        topology,
+        sample_rate_hz: FW4B_SAMPLE_RATE_HZ,
+        folds: FW4B_FOLDS,
+        symmetry: FW4B_SYMMETRY,
+        damp_hz: FW4B_DAMP_HZ,
+        mix: FW4B_MIX,
+        input,
+        ui_default_output,
+        step_output,
+        ramp_output,
+        max_abs_ui_step_delta,
+        ui_step_sign_mismatch_count,
+        max_abs_step_ramp_delta,
+        path_dependent_sample_count,
+        raw_static_transfer_available: false,
+    })
+}
+
 #[cfg(test)]
 mod tests;

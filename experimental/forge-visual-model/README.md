@@ -72,6 +72,37 @@ cargo run --locked --release --example fw4a_meter_vectors > /tmp/fw4a-meter-vect
 cmp /tmp/fw4a-meter-vectors.json fixtures/fw4a-meter-vectors.json
 ```
 
+## FW4b wavefolder transfer-plot audit
+
+At the same exact Manifold pin, `fw4b-wavefolder-transfer.json` compares the
+65-point input contract used by upstream `mountCurve` (`x = -1 + 2i/64`) with
+controlled probes through the real upstream `Wavefolder` kernel. The generic
+`mountCurve` default sampler is included only as the existing presentation
+comparison; it is a normalized tanh shaper and is not a wavefolder model.
+
+The exact memoryless raw wavefolder transfer plot is **unavailable at this
+pin** without upstream API support. `fold_raw` is private upstream and is not
+copied here. The complete public processor is also not a memoryless transfer
+function: it includes anti-aliasing, pre/post history, a 5 Hz DC blocker, tone
+damping, smoothing and optional factory oversampling. The fixture therefore
+contains two honest real-processor probes at 48 kHz with folds 2.5, symmetry 0,
+dampHz 14000 and mix 1:
+
+- `stepOutput`: output at the second frame after a fresh `0 -> x` transition;
+- `rampOutput`: output at the final frame of a fresh 64-frame linear `0 -> x` ramp.
+
+Their mismatch is evidence of input-path dependence. In particular, the
+asymmetric topology is rectifying and does not follow the odd-sign shape of the
+generic UI shaper. These vectors must not be presented as exact raw static
+`fold_raw` samples; they are measured nonlinear-system responses.
+
+Regenerate and compare with:
+
+```bash
+cargo run --locked --release --example fw4b_wavefolder_transfer > /tmp/fw4b-wavefolder-transfer.json
+cmp /tmp/fw4b-wavefolder-transfer.json fixtures/fw4b-wavefolder-transfer.json
+```
+
 ## Validation
 
 From this directory:
@@ -82,6 +113,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo fmt -- --check
 cargo run --locked --release --example fw4a_meter_vectors > /tmp/fw4a-meter-vectors.json
 cmp /tmp/fw4a-meter-vectors.json fixtures/fw4a-meter-vectors.json
+cargo run --locked --release --example fw4b_wavefolder_transfer > /tmp/fw4b-wavefolder-transfer.json
+cmp /tmp/fw4b-wavefolder-transfer.json fixtures/fw4b-wavefolder-transfer.json
 ```
 
 ## License

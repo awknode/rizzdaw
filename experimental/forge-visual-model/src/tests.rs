@@ -284,3 +284,61 @@ fn multiband_dynamics_meter_signs_are_upward_positive_and_downward_negative() {
         assert!(vector.meter_band3_unavailable);
     }
 }
+
+#[test]
+fn transfer_plot_input_grid_matches_mount_curve_contract() {
+    assert_eq!(TRANSFER_PLOT_SAMPLE_COUNT, 65);
+    assert_eq!(transfer_plot_input(0), Some(-1.0));
+    assert_eq!(transfer_plot_input(32), Some(0.0));
+    assert_eq!(transfer_plot_input(64), Some(1.0));
+    assert_eq!(transfer_plot_input(65), None);
+    for index in 0..64 {
+        let delta = transfer_plot_input(index + 1).unwrap() - transfer_plot_input(index).unwrap();
+        assert!((delta - 0.03125).abs() < 0.000001, "delta {delta}");
+    }
+    let negative = mount_curve_default_sample(
+        -1.0,
+        MOUNT_CURVE_DEFAULT_DRIVE,
+        MOUNT_CURVE_DEFAULT_SYMMETRY,
+    );
+    let center =
+        mount_curve_default_sample(0.0, MOUNT_CURVE_DEFAULT_DRIVE, MOUNT_CURVE_DEFAULT_SYMMETRY);
+    let positive =
+        mount_curve_default_sample(1.0, MOUNT_CURVE_DEFAULT_DRIVE, MOUNT_CURVE_DEFAULT_SYMMETRY);
+    assert!((negative + 1.0).abs() < 0.000001);
+    assert_eq!(center, 0.0);
+    assert!((positive - 1.0).abs() < 0.000001);
+}
+
+#[test]
+fn wavefolder_real_processor_transfer_is_path_dependent_and_not_ui_default() {
+    for topology in 0..manifold_pack_fx::wavefolder::NUM_TOPOLOGIES {
+        let vector = measure_wavefolder_transfer_vector(topology).expect("transfer vector");
+        assert_eq!(vector.input[0], -1.0);
+        assert_eq!(vector.input[32], 0.0);
+        assert_eq!(vector.input[64], 1.0);
+        assert!(vector.step_output.iter().all(|value| value.is_finite()));
+        assert!(vector.ramp_output.iter().all(|value| value.is_finite()));
+        assert!(!vector.raw_static_transfer_available);
+        assert!(
+            vector.max_abs_ui_step_delta > 0.1,
+            "topology {topology} generic UI delta {}",
+            vector.max_abs_ui_step_delta
+        );
+        assert!(
+            vector.max_abs_step_ramp_delta > 0.1,
+            "topology {topology} path delta {}",
+            vector.max_abs_step_ramp_delta
+        );
+        assert!(
+            vector.path_dependent_sample_count > 0,
+            "topology {topology} should exhibit input-path dependence"
+        );
+    }
+    assert_eq!(measure_wavefolder_transfer_vector(4), None);
+    let asymmetric = measure_wavefolder_transfer_vector(3).expect("asymmetric vector");
+    assert!(
+        asymmetric.ui_step_sign_mismatch_count > 0,
+        "rectified asymmetric folding must not follow the odd generic shaper signs"
+    );
+}
