@@ -288,6 +288,8 @@ pub fn inspect(doc: &Document, owner: TrackId, available: bool) -> Result<Source
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transport_tests;
 
 impl DocumentController {
     fn manifold_admit(
