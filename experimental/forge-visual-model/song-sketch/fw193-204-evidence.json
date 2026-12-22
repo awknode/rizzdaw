@@ -178,7 +178,7 @@
   },
   "commands": {
     "actualRate": 48000,
-    "evidenceCliInvocationsExcludingBuildVersion": 64,
+    "evidenceCliInvocationsExcludingBuildVersion": 66,
     "exactPositiveChain": [
       "blank",
       "apply fw193-foundation-named-intro-recipe.json",
@@ -192,7 +192,7 @@
       "inspect",
       "validate"
     ],
-    "exit0": 61,
+    "exit0": 63,
     "intentionalExit64": 3,
     "renderFlags": "--rate 48000 --range 11 --block 127 and --block 512 for the new arrangement; --rate 48000 --range 32 --block 127 and --block 512 for Northbound",
     "unexpectedNonzero": 0
