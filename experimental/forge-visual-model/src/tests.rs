@@ -3482,3 +3482,81 @@ fn fw24_fixture_preserves_conversion_refusal_matrix() {
     );
     assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn fw25_fixture_preserves_patch_identity_rebase_evidence() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/fw25-patch-identity-rebase.json"))
+            .expect("valid FW25 fixture");
+    assert_eq!(fixture["schema"], 1);
+    assert_eq!(fixture["opening"]["hostRevision"], 10);
+    assert_eq!(fixture["opening"]["patchJson"], r#"{"set":{},"version":1}"#);
+    assert_eq!(fixture["opening"]["editedPatchDiffers"], true);
+
+    let moved = &fixture["midiOnlyMove"];
+    assert_eq!(moved["documentChanged"], true);
+    assert_eq!(moved["clipStartTicks"], 960);
+    assert_eq!(moved["sameDeviceId"], true);
+    assert_eq!(moved["patchJsonBitEqual"], true);
+    assert_eq!(moved["patchValueEqual"], true);
+    assert_eq!(moved["oldEditorAtNewRevision11"]["accepted"], false);
+    assert_eq!(
+        moved["oldEditorAtNewRevision11"]["error"],
+        "Forge editor target revision is stale"
+    );
+    assert_eq!(
+        moved["oldEditorIfHostIncorrectlyReusesRevision10"]["accepted"],
+        true
+    );
+    assert_eq!(moved["rebaseApiAvailable"], false);
+    assert!(
+        moved["integrationConclusion"]
+            .as_str()
+            .unwrap()
+            .contains("no draft rebase API")
+    );
+
+    let undo = &fixture["undoToIdentical"];
+    assert_eq!(undo["documentExactlyEqualToOpening"], true);
+    assert_eq!(undo["patchJsonBitEqual"], true);
+    assert_eq!(undo["clipStartTicks"], 0);
+    assert_eq!(undo["oldEditorAtOriginalRevision10"]["accepted"], true);
+    assert!(
+        undo["integrationConclusion"]
+            .as_str()
+            .unwrap()
+            .contains("revision generation is host-owned")
+    );
+
+    let replacement = &fixture["actualSlotReplacementSameId"];
+    assert_eq!(replacement["commandAccepted"], true);
+    assert_eq!(replacement["sameDeviceId"], true);
+    assert_eq!(
+        replacement["patchJson"],
+        r#"{"set":{"osc1.pos":0.25},"version":1}"#
+    );
+    assert_eq!(replacement["patchDiffersFromOpening"], true);
+    assert_eq!(
+        replacement["oldEditorAtOriginalRevision10"]["accepted"],
+        false
+    );
+    assert_eq!(
+        replacement["oldEditorAtOriginalRevision10"]["error"],
+        "Forge instrument patch changed outside the editor"
+    );
+    assert_eq!(
+        replacement["oldEditorAtNewRevision12"]["error"],
+        "Forge editor target revision is stale"
+    );
+    assert_eq!(replacement["reopenedRevision12OpeningDiffers"], true);
+
+    let different = &fixture["actualSlotReplacementDifferentId"];
+    assert_eq!(different["commandAccepted"], false);
+    assert_eq!(
+        different["errorPrefix"],
+        "native instrument edit must retain device id "
+    );
+    assert_eq!(different["errorEndsWithOriginalDeviceId"], true);
+    assert_eq!(different["openingDocumentUnchangedByFailedCommand"], true);
+    assert_eq!(fixture["boundaries"].as_array().unwrap().len(), 4);
+}

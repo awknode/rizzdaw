@@ -1,0 +1,68 @@
+{
+  "actualSlotReplacementDifferentId": {
+    "commandAccepted": false,
+    "errorEndsWithOriginalDeviceId": true,
+    "errorPrefix": "native instrument edit must retain device id ",
+    "openingDocumentUnchangedByFailedCommand": true
+  },
+  "actualSlotReplacementSameId": {
+    "commandAccepted": true,
+    "integrationConclusion": "same-ID patch replacement is a real instrument edit, never a MIDI-only rebase; exact patch-string comparison rejects the old editor even before considering host revision policy",
+    "oldEditorAtNewRevision12": {
+      "accepted": false,
+      "error": "Forge editor target revision is stale"
+    },
+    "oldEditorAtOriginalRevision10": {
+      "accepted": false,
+      "error": "Forge instrument patch changed outside the editor"
+    },
+    "patchDiffersFromOpening": true,
+    "patchJson": "{\"set\":{\"osc1.pos\":0.25},\"version\":1}",
+    "reopenedRevision12OpeningDiffers": true,
+    "sameDeviceId": true
+  },
+  "boundaries": [
+    "rizz-core documents carry no host undo revision; revisions in this fixture are explicit host inputs to SlotEditor",
+    "SlotEditor validates exact track id, host revision, enabled slot id and exact patch string; it does not inspect MIDI clips because they are outside patch identity",
+    "a MIDI-only edit preserving patch bytes is a potential host rebase precondition, not an existing rebase implementation or permission to ignore revision advancement",
+    "no conversion, print rendering, Studio mutation or user project access occurs"
+  ],
+  "fixture": "fw25-patch-identity-rebase",
+  "midiOnlyMove": {
+    "clipStartTicks": 960,
+    "command": "MoveClip dx=960 same track",
+    "documentChanged": true,
+    "integrationConclusion": "MIDI-only movement preserves exact slot identity and patch bytes, so a host may rebind/reopen at its new revision after proving those identities; existing SlotEditor has no draft rebase API and the old session remains stale when the host revision advances",
+    "oldEditorAtNewRevision11": {
+      "accepted": false,
+      "error": "Forge editor target revision is stale"
+    },
+    "oldEditorIfHostIncorrectlyReusesRevision10": {
+      "accepted": true,
+      "error": null
+    },
+    "patchJsonBitEqual": true,
+    "patchValueEqual": true,
+    "rebaseApiAvailable": false,
+    "sameDeviceId": true
+  },
+  "opening": {
+    "cleanApplyRequestIsNone": false,
+    "draftEdit": "osc1.pos=0.75",
+    "editedPatchDiffers": true,
+    "hostRevision": 10,
+    "patchJson": "{\"set\":{},\"version\":1}"
+  },
+  "schema": 1,
+  "source": "synthetic MIDI-pattern document using real rizz-core EditCommand/UndoStack identity semantics and rizz-vm SlotEditor validation",
+  "undoToIdentical": {
+    "clipStartTicks": 0,
+    "documentExactlyEqualToOpening": true,
+    "integrationConclusion": "undo restores bit-identical document/slot content in this synthetic case, but revision generation is host-owned; content identity alone does not authorize reuse of an old host revision",
+    "oldEditorAtOriginalRevision10": {
+      "accepted": true,
+      "error": null
+    },
+    "patchJsonBitEqual": true
+  }
+}
