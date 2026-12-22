@@ -6815,6 +6815,157 @@ pub struct LegalDropTraversal {
     pub skipped: Vec<DropTarget>,
 }
 
+/// Host docking restrictions layered over the pure geometry/transaction model.
+/// Empty `allowed_edges` means no edge is allowed; use `Default` for the normal
+/// four-edge policy. Panel/group IDs are host-owned metadata and are only
+/// compared, never interpreted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockingRestrictions {
+    pub pinned_moving_panels: Vec<PanelId>,
+    pub pinned_moving_groups: Vec<GroupId>,
+    pub pinned_target_groups: Vec<GroupId>,
+    pub pinned_target_owner_panels: Vec<PanelId>,
+    pub allowed_edges: Vec<DropEdge>,
+    pub allow_center: bool,
+}
+
+impl Default for DockingRestrictions {
+    fn default() -> Self {
+        Self {
+            pinned_moving_panels: Vec::new(),
+            pinned_moving_groups: Vec::new(),
+            pinned_target_groups: Vec::new(),
+            pinned_target_owner_panels: Vec::new(),
+            allowed_edges: vec![
+                DropEdge::Left,
+                DropEdge::Right,
+                DropEdge::Top,
+                DropEdge::Bottom,
+            ],
+            allow_center: true,
+        }
+    }
+}
+
+/// Deterministic reason a candidate is not admitted. Multiple target-side
+/// reasons are retained together in candidate evaluation order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DockingRefusalReason {
+    PinnedTargetOwner,
+    TargetEdgeNotAllowed,
+    CenterNotAllowed,
+    TransactionIllegal,
+}
+
+/// A directional candidate rejected before selection, with all target-side
+/// restriction reasons or `TransactionIllegal` when the genuine pointer plan
+/// failed topology/transaction validation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockingTargetRefusal {
+    pub target: DropTarget,
+    pub reasons: Vec<DockingRefusalReason>,
+}
+
+/// Restricted traversal outcome. `legal` is the first unrestricted,
+/// transaction-legal pointer-equivalent target in deterministic directional
+/// order; `refusals` preserves every candidate rejected before it (or all
+/// candidates when no legal target exists).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestrictedDockingTraversal {
+    pub legal: Option<LegalDropTraversal>,
+    pub refusals: Vec<DockingTargetRefusal>,
+}
+
+/// Request for one restricted directional panel-docking traversal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct RestrictedPanelDockingRequest {
+    pub panel: PanelId,
+    pub direction: DropEdge,
+    pub ids: DropCommandIds,
+    pub activate: bool,
+}
+
+/// Source/direction restriction or underlying command-plan failure.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RestrictedDockingError {
+    MovingPanelPinned { panel: PanelId },
+    MovingGroupPinned { group: GroupId },
+    DirectionNotAllowed { direction: DropEdge },
+    CommandPlan(CommandPlanError),
+}
+
+impl fmt::Display for RestrictedDockingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MovingPanelPinned { panel } => {
+                write!(f, "moving panel {} is pinned", panel.0)
+            }
+            Self::MovingGroupPinned { group } => {
+                write!(f, "moving group {} is pinned", group.0)
+            }
+            Self::DirectionNotAllowed { direction } => {
+                write!(f, "docking direction {direction:?} is not allowed")
+            }
+            Self::CommandPlan(error) => write!(f, "restricted docking failed: {error}"),
+        }
+    }
+}
+
+impl Error for RestrictedDockingError {}
+
+impl From<CommandPlanError> for RestrictedDockingError {
+    fn from(error: CommandPlanError) -> Self {
+        Self::CommandPlan(error)
+    }
+}
+
+fn tab_members_for_group(workspace: &Workspace, group: GroupId) -> Option<Vec<PanelId>> {
+    let node = find_group_node(workspace.main(), group).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group))
+    })?;
+    match node {
+        LayoutNode::Tabs(group) => Some(group.members.clone()),
+        LayoutNode::Split(_) => None,
+    }
+}
+
+/// Evaluate target-side host restrictions for one typed drop target. This
+/// helper is pure inspection: an empty result means the host restrictions do
+/// not refuse the target, while topology/transaction legality remains the
+/// command planner's responsibility.
+pub fn docking_target_refusal_reasons(
+    workspace: &Workspace,
+    target: DropTarget,
+    restrictions: &DockingRestrictions,
+) -> Vec<DockingRefusalReason> {
+    let mut reasons = Vec::new();
+    if restrictions.pinned_target_groups.contains(&target.group)
+        || tab_members_for_group(workspace, target.group).is_some_and(|members| {
+            members
+                .iter()
+                .any(|panel| restrictions.pinned_target_owner_panels.contains(panel))
+        })
+    {
+        reasons.push(DockingRefusalReason::PinnedTargetOwner);
+    }
+    match target.kind {
+        DropZoneKind::Center => {
+            if !restrictions.allow_center {
+                reasons.push(DockingRefusalReason::CenterNotAllowed);
+            }
+        }
+        DropZoneKind::Edge(edge) => {
+            if !restrictions.allowed_edges.contains(&edge) {
+                reasons.push(DockingRefusalReason::TargetEdgeNotAllowed);
+            }
+        }
+    }
+    reasons
+}
+
 fn validate_drop_target(workspace: &Workspace, target: DropTarget) -> Result<(), CommandPlanError> {
     if group_window_in_workspace(workspace, target.group) != Some(target.window) {
         return Err(CommandPlanError::TargetGroupNotFound {
@@ -7385,6 +7536,151 @@ pub fn plan_next_legal_keyboard_group_move(
         }
     }
     Ok(None)
+}
+
+/// Traverse directional keyboard panel-drop candidates under host docking
+/// restrictions. Candidate geometry/order and command construction are exactly
+/// the WS21 pointer-equivalent traversal; restricted candidates are recorded
+/// with precise refusal reasons and traversal continues to the next candidate.
+pub fn plan_next_restricted_keyboard_panel_move(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    solution: &LayoutSolution,
+    request: RestrictedPanelDockingRequest,
+    restrictions: &DockingRestrictions,
+) -> Result<RestrictedDockingTraversal, RestrictedDockingError> {
+    let panel = request.panel;
+    let direction = request.direction;
+    if restrictions.pinned_moving_panels.contains(&panel) {
+        return Err(RestrictedDockingError::MovingPanelPinned { panel });
+    }
+    if !restrictions.allowed_edges.contains(&direction) {
+        return Err(RestrictedDockingError::DirectionNotAllowed { direction });
+    }
+    let source_group = group_containing_panel_in_workspace(workspace, panel)
+        .ok_or(CommandPlanError::UnknownPanel { panel })?;
+    let window = group_window_in_workspace(workspace, source_group)
+        .ok_or(CommandPlanError::UnknownPanel { panel })?;
+    let facts = tab_rect_facts(solution);
+    let Some(source) = facts
+        .iter()
+        .copied()
+        .find(|entry| entry.window == window && entry.group == source_group)
+    else {
+        return Err(CommandPlanError::InvalidDropTarget {
+            reason: "moving panel has no solved geometry",
+        }
+        .into());
+    };
+    let excluded = BTreeSet::from([source_group]);
+    let mut refusals = Vec::new();
+    let mut skipped = Vec::new();
+    for target in directional_target_order(&facts, source.rect, &excluded, direction) {
+        let reasons = docking_target_refusal_reasons(workspace, target, restrictions);
+        if !reasons.is_empty() {
+            refusals.push(DockingTargetRefusal { target, reasons });
+            skipped.push(target);
+            continue;
+        }
+        match plan_panel_move_to_drop(workspace, panel, target, request.ids, request.activate) {
+            Ok(plan) if command_plan_is_transaction_legal(workspace, panels, &plan) => {
+                return Ok(RestrictedDockingTraversal {
+                    legal: Some(LegalDropTraversal {
+                        target,
+                        plan,
+                        skipped,
+                    }),
+                    refusals,
+                });
+            }
+            _ => {
+                refusals.push(DockingTargetRefusal {
+                    target,
+                    reasons: vec![DockingRefusalReason::TransactionIllegal],
+                });
+                skipped.push(target);
+            }
+        }
+    }
+    Ok(RestrictedDockingTraversal {
+        legal: None,
+        refusals,
+    })
+}
+
+/// Traverse directional keyboard whole-group drop candidates under host
+/// docking restrictions, preserving the exact WS21 pointer-plan semantics.
+pub fn plan_next_restricted_keyboard_group_move(
+    workspace: &Workspace,
+    panels: &PanelCatalog,
+    solution: &LayoutSolution,
+    group: GroupId,
+    direction: DropEdge,
+    new_split_group: GroupId,
+    restrictions: &DockingRestrictions,
+) -> Result<RestrictedDockingTraversal, RestrictedDockingError> {
+    if restrictions.pinned_moving_groups.contains(&group) {
+        return Err(RestrictedDockingError::MovingGroupPinned { group });
+    }
+    if !restrictions.allowed_edges.contains(&direction) {
+        return Err(RestrictedDockingError::DirectionNotAllowed { direction });
+    }
+    if !group_exists_in_workspace(workspace, group) {
+        return Err(CommandPlanError::UnknownGroup { group }.into());
+    }
+    let window = group_window_in_workspace(workspace, group)
+        .ok_or(CommandPlanError::UnknownGroup { group })?;
+    let node = find_group_node(workspace.main(), group).or_else(|| {
+        workspace
+            .floats()
+            .iter()
+            .find_map(|floating| find_group_node(&floating.root, group))
+    });
+    let Some(node) = node else {
+        return Err(CommandPlanError::UnknownGroup { group }.into());
+    };
+    let mut excluded = BTreeSet::new();
+    terminal_tab_group_ids(node, &mut excluded);
+    let Some(source_rect) = bounds_for_groups(solution, window, &excluded) else {
+        return Err(CommandPlanError::InvalidDropTarget {
+            reason: "moving group has no solved geometry",
+        }
+        .into());
+    };
+    let facts = tab_rect_facts(solution);
+    let mut refusals = Vec::new();
+    let mut skipped = Vec::new();
+    for target in directional_target_order(&facts, source_rect, &excluded, direction) {
+        let reasons = docking_target_refusal_reasons(workspace, target, restrictions);
+        if !reasons.is_empty() {
+            refusals.push(DockingTargetRefusal { target, reasons });
+            skipped.push(target);
+            continue;
+        }
+        match plan_group_move_to_drop(workspace, group, target, new_split_group) {
+            Ok(plan) if command_plan_is_transaction_legal(workspace, panels, &plan) => {
+                return Ok(RestrictedDockingTraversal {
+                    legal: Some(LegalDropTraversal {
+                        target,
+                        plan,
+                        skipped,
+                    }),
+                    refusals,
+                });
+            }
+            _ => {
+                refusals.push(DockingTargetRefusal {
+                    target,
+                    reasons: vec![DockingRefusalReason::TransactionIllegal],
+                });
+                skipped.push(target);
+            }
+        }
+    }
+    Ok(RestrictedDockingTraversal {
+        legal: None,
+        refusals,
+    })
 }
 
 /// Direction for keyboard tab cycling or tab reordering.
