@@ -7,14 +7,20 @@ use super::controls::{Cursor, tile};
 use super::dock::Dock;
 use super::edit;
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor};
+use rizz_vm::forge::control::ROTARY_CONTROL_FLOW_SPACING;
 use rizz_vm::forge::envelope::{
-    ENVELOPE_ADSR_COMPACT_WIDTH, ENVELOPE_ADSR_CURVE_SPACING, ENVELOPE_ADSR_SPACING, EnvelopeDrag,
-    EnvelopeHandle, EnvelopeRouteRole, envelope_adsr_required_height, envelope_adsr_view,
-    envelope_target_selection_view, reset_envelope,
+    ENVELOPE_ADSR_COMPACT_WIDTH, ENVELOPE_ADSR_CURVE_SPACING, ENVELOPE_ADSR_SPACING,
+    EnvelopeAdsrScalarView, EnvelopeDrag, EnvelopeHandle, EnvelopeRouteRole,
+    envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view,
+    reset_envelope,
 };
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, Tokens};
 use rune::{El, Phase, Shape, canvas, col, el, row, text};
+
+#[cfg(all(test, feature = "workspace-experimental"))]
+#[path = "adsr/readout_tests.rs"]
+mod readout_tests;
 
 /// Deep-editor group indexes 5..=7 are envelopes 1..=3, matching the
 /// canonical section ordering the pager already uses.
@@ -33,9 +39,11 @@ fn host_chrome_height(draft: &Draft, n: usize) -> f32 {
 }
 
 // A wide, shallow Compose pane has room for a graph beside the knobs.
-// Ask the VM for a compact graph at its actual paint width so hit testing
-// and all seven physical controls use the same unscaled geometry.
+// Ask the VM for a compact graph at its actual paint width for hit testing.
 const COLUMN_GAP: f32 = 16.;
+const RESET_HEIGHT: f32 = 30.; // fx::button is taller than the VM choice lane.
+// Two CAPTION lines, including the long restart explanation.
+const HINT_HEIGHT: f32 = 32.;
 fn side_width(s: &Studio, width: f32) -> Option<f32> {
     #[cfg(feature = "workspace-experimental")]
     if crate::workspace::mounted(s, crate::workspace::Panel::Forge)
@@ -62,8 +70,9 @@ pub(super) fn required_height(s: &Studio, draft: &Draft, n: usize, width: f32) -
             + ENVELOPE_ADSR_STATUS_HEIGHT
             + 2. * ENVELOPE_ADSR_SPACING;
         let controls = 2. * ROTARY_CONTROL_COMPACT_SIZE.height
-            + ENVELOPE_ADSR_RETRIGGER_HEIGHT
-            + 2. * ENVELOPE_ADSR_SPACING;
+            + ENVELOPE_ADSR_RETRIGGER_HEIGHT.max(RESET_HEIGHT)
+            + HINT_HEIGHT
+            + 3. * ENVELOPE_ADSR_SPACING;
         return graph.max(controls);
     }
     envelope_adsr_required_height(width < ENVELOPE_ADSR_COMPACT_WIDTH)
@@ -276,6 +285,7 @@ pub(super) fn view(
     let width = w.max(280.);
     let side = side_width(s, width);
     let graph_width = side.unwrap_or(width);
+    let control_width = side.map_or(width, |left| width - left - COLUMN_GAP);
     let height = envelope_adsr_required_height(graph_width < ENVELOPE_ADSR_COMPACT_WIDTH);
     let Ok(view) = envelope_adsr_view(draft, n, graph_width, height) else {
         return text("Envelope section unavailable")
@@ -298,7 +308,11 @@ pub(super) fn view(
         .label(view.accessibility_status.clone());
     let strip = preview_strip(&view.preview, target, n, t);
 
-    let lane = |cv: &rizz_vm::forge::envelope::EnvelopeAdsrScalarView| -> El {
+    // The compact VM frame describes the graph column. Its 60pt tiles are
+    // too narrow for the canonical millisecond readouts in NUMBER. Share the
+    // independent controls column across each row, keeping knob height and
+    // all input conversion, display precision and accessibility in tile().
+    let lane = |cv: &EnvelopeAdsrScalarView, tile_width: f32| -> El {
         let Some(d) = descriptor(&cv.key) else {
             return el().key(format!("forge-adsr-missing-{}", cv.key));
         };
@@ -316,25 +330,25 @@ pub(super) fn view(
             d,
             &cv.caption,
             t,
-            (cv.bounds.width, cv.bounds.height),
+            (tile_width, cv.bounds.height),
             cursor,
             (state, dock),
         )
         .key(format!("forge-tile-{}", d.key))
     };
 
-    let mut adsr_row = row()
-        .gap(rizz_vm::forge::control::ROTARY_CONTROL_FLOW_SPACING)
-        .key("forge-adsr-lanes");
-    for cv in &view.adsr_controls {
-        adsr_row = adsr_row.child(lane(cv));
-    }
-    let mut curve_row = row()
-        .gap(ENVELOPE_ADSR_CURVE_SPACING)
-        .key("forge-adsr-curve-lanes");
-    for cv in &view.curve_controls {
-        curve_row = curve_row.child(lane(cv));
-    }
+    let lanes = |controls: &[EnvelopeAdsrScalarView], gap: f32| {
+        let split_tile =
+            side.map(|_| ((control_width + gap) / controls.len() as f32 - gap).floor());
+        let mut out = row().gap(gap);
+        for cv in controls {
+            out = out.child(lane(cv, split_tile.unwrap_or(cv.bounds.width)));
+        }
+        out
+    };
+    let adsr_row = lanes(&view.adsr_controls, ROTARY_CONTROL_FLOW_SPACING).key("forge-adsr-lanes");
+    let curve_row =
+        lanes(&view.curve_controls, ENVELOPE_ADSR_CURVE_SPACING).key("forge-adsr-curve-lanes");
 
     let retrig = row()
         .center_y()
@@ -381,9 +395,10 @@ pub(super) fn view(
     };
     // Give the action precedence over the variable-length explanation.
     // In a split the old intrinsic text width pushed Reset outside the pane.
-    let control_width = side.map_or(width, |left| width - left - COLUMN_GAP);
     let retrig = retrig.child(reset);
-    let retrig = if control_width >= 400. {
+    let retrig = if side.is_some() {
+        retrig
+    } else if control_width >= 400. {
         retrig.child(
             text(view.retrigger_text.clone())
                 .font(CAPTION)
@@ -477,11 +492,19 @@ pub(super) fn view(
             )
             .child(
                 col()
-                    .size(width - left - COLUMN_GAP, section_h)
+                    .size(control_width, section_h)
                     .gap(ENVELOPE_ADSR_SPACING)
                     .child(adsr_row)
                     .child(curve_row)
-                    .child(retrig),
+                    .child(retrig)
+                    .child(
+                        text(view.retrigger_text)
+                            .key("forge-adsr-retrigger-hint")
+                            .font(CAPTION)
+                            .color(t.secondary)
+                            .size(control_width, HINT_HEIGHT)
+                            .wrap(),
+                    ),
             );
     }
     col()

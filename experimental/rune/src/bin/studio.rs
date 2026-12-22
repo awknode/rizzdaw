@@ -1401,6 +1401,10 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
     if s.link.open || s.dock.modal() || s.menus.is_open() {
         return false;
     }
+    #[cfg(feature = "workspace-experimental")]
+    if automation::compose::blocks_shortcut(s, event, tx) {
+        return true;
+    }
     match &event.key {
         rune::Key::Function(12) => dock::diagnostics(s),
         rune::Key::Command('o') => session::open(s, tx),

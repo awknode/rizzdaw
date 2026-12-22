@@ -10,6 +10,9 @@ use rizzdaw_rune::controller::routing::MixAutomationLane;
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
+#[cfg(feature = "workspace-experimental")]
+#[path = "automation/compose.rs"]
+pub(crate) mod compose;
 #[path = "automation/grid.rs"]
 mod grid;
 use grid::{Axis, Snap};
@@ -19,7 +22,9 @@ mod mix;
 #[path = "automation/navigator.rs"]
 mod navigator;
 #[cfg(feature = "workspace-experimental")]
-pub(crate) use navigator::escape as navigator_escape;
+pub(crate) fn navigator_escape(s: &mut Studio, tx: &mut Tx) -> bool {
+    navigator::escape(s, tx) || compose::escape_drag(s, tx)
+}
 #[path = "automation/projection.rs"]
 pub(crate) mod projection;
 #[path = "automation/range.rs"]
@@ -39,6 +44,7 @@ pub struct State {
     zoom: u32,
     snap: Snap,
     drag: Option<Drag>,
+    drag_ticket: u32,
     pass: Option<Pass>,
     pub(super) macro_lanes: super::macro_lanes::State,
 }
@@ -60,6 +66,16 @@ impl State {
         device: DeviceId,
         desc: &'static ParamDesc,
     ) {
+        if self.active() {
+            return;
+        }
+        // An Arrange reveal may reuse a pane previously showing Mixer,
+        // a master lane, a range or the rack. Select the actual FX surface.
+        self.cancel_range();
+        self.master = false;
+        self.mixer = None;
+        self.rack = false;
+        self.tick = None;
         self.selected = Some(Control {
             target: DeviceTarget::Track(track),
             device,
@@ -211,6 +227,34 @@ struct Drag {
     snap: Snap,
 }
 
+// The same controls can be mounted on the page or in Arrange. A captured
+// action belongs to one host and one document generation, even after undo.
+#[derive(Clone, Copy, PartialEq)]
+struct Source {
+    session: rizz_core::ProjectId,
+    page: crate::Page,
+    revision: u64,
+}
+
+impl Source {
+    fn of(s: &Studio) -> Self {
+        Self {
+            session: s.session_id,
+            page: s.page,
+            revision: s.song.ctl.document_revision(),
+        }
+    }
+
+    fn current(self, s: &Studio) -> bool {
+        self == Self::of(s)
+            && s.automation_visible()
+            && !s.lost
+            && !s.automation.active()
+            && !s.automation.rack
+            && s.automation.range.is_none()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Control {
     target: DeviceTarget,
@@ -321,6 +365,7 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
                     rack: surface == 2,
                     mixer: (surface == 3).then_some(MixAutomationLane::Volume),
                     snap: s.automation.snap,
+                    drag_ticket: s.automation.drag_ticket,
                     macro_lanes: std::mem::take(&mut s.automation.macro_lanes),
                     ..Default::default()
                 };
@@ -337,12 +382,13 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
 /// both chain and identity so stale clicks never add or retarget a device.
 fn shortcut(
     s: &mut Studio,
+    source: Source,
     target: DeviceTarget,
     kind: BuiltinKind,
     key: &'static str,
     expected: Option<DeviceId>,
 ) {
-    if s.automation.active() || s.lost || s.automation.rack || s.automation.mixer.is_some() {
+    if !source.current(s) || s.automation.drag.is_some() || s.automation.mixer.is_some() {
         return;
     }
     let doc = s.song.doc();
@@ -382,6 +428,14 @@ fn shortcut(
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    #[cfg(feature = "workspace-experimental")]
+    if compose::mounted(s) {
+        return compose::view(s, p, w, h);
+    }
+    surface(s, p, w, h)
+}
+
+fn surface(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if let Some(editor) = &s.automation.range {
         return editor.view(s, p, w, h);
     }
@@ -481,6 +535,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     for button in surface_buttons(s, p) {
         panel = panel.child(button);
     }
+    let source = Source::of(s);
     for (key, title, x, i) in [
         ("auto-prev-track", "‹ Track", 24., s.track.checked_sub(1)),
         ("auto-next-track", "Track ›", 142., Some(s.track + 1)),
@@ -488,11 +543,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let dest = i.filter(|&i| i < doc.tracks().len());
         panel = panel.child(
             p.control(key, title, 112., false, move |s| {
+                if !source.current(s) {
+                    return;
+                }
                 if let Some(i) = dest.filter(|&i| i < s.song.doc().tracks().len()) {
                     s.select_track(i);
                     s.automation = State {
                         mixer: s.automation.mixer,
                         snap: s.automation.snap,
+                        drag_ticket: s.automation.drag_ticket,
                         ..State::default()
                     };
                 }
@@ -592,7 +651,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 if existing.is_some() { title } else { add },
                 width,
                 selected,
-                move |s| shortcut(s, target, kind, param, existing),
+                move |s| shortcut(s, source, target, kind, param, existing),
             )
             .disabled(state.active() || s.lost)
             .absolute(x * u, y * u),
@@ -714,7 +773,7 @@ fn editor(
     let graph = Graph {
         control: c,
         selection: state.selected,
-        revision: s.song.ctl.document_revision(),
+        source: Source::of(s),
         snap: state.snap,
         start,
         span,
@@ -1123,7 +1182,7 @@ fn editor(
 struct Graph {
     control: GraphControl,
     selection: Option<Control>,
-    revision: u64,
+    source: Source,
     snap: Snap,
     start: i64,
     span: i64,
@@ -1135,12 +1194,7 @@ struct Graph {
 impl Graph {
     fn current(self, s: &Studio) -> bool {
         let state = &s.automation;
-        if s.lost
-            || !s.automation_visible()
-            || state.active()
-            || state.rack
-            || state.range.is_some()
-            || self.revision != s.song.ctl.document_revision()
+        if !self.source.current(s)
             || self.start != state.start.min(i64::MAX - self.span)
             || self.span != (16 * PPQ) >> state.zoom
             || self.snap != state.snap
@@ -1256,17 +1310,29 @@ impl Graph {
                 .rounded_rect([x - 2. * u, y - 2. * u, 4. * u, 4. * u], 2. * u, p.bg);
         }
         el().key("automation-graph")
+            .focusable(self.source.page == crate::Page::Arrange)
             .size(self.w, self.h)
             .radius(6. * u)
             .fill(p.panel)
             .child(canvas(art.view_box(self.w, self.h)).size(self.w, self.h))
             .on_drag(move |s: &mut Studio, d, tx| {
+                // Rune carries data with the pointer capture. A retired Up or
+                // Cancel must not take a newer preview on the very same graph.
+                if d.phase != Phase::Down && d.data as u32 != s.automation.drag_ticket {
+                    return;
+                }
                 tx.instant();
                 if d.cancelled() || !self.current(s) {
                     s.automation.drag = None;
                     return;
                 }
                 if d.phase == Phase::Down {
+                    // Keep tickets exactly representable in the f32 scratch slot.
+                    s.automation.drag_ticket = s.automation.drag_ticket % (1 << 24) + 1;
+                    d.data = s.automation.drag_ticket as f32;
+                    if self.source.page == crate::Page::Arrange {
+                        tx.focus("automation-graph", false);
+                    }
                     let old = points[visible.clone()]
                         .iter()
                         .filter_map(|p| {

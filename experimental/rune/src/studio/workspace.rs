@@ -656,6 +656,7 @@ pub fn interrupt(s: &mut Studio) {
     retire_chooser(s);
     s.workspace.picker.dismiss();
     notes::interrupt_workspace(s);
+    automation::compose::interrupt(s);
     crate::audio_panel::interrupt(s);
     crate::discovery::interrupt(s);
     s.workspace.focus_search = false;
