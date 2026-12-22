@@ -43,9 +43,9 @@ pub enum SendStripAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SendStripIntent {
-    SendGainChanged { strip: String, send_id: String, gain_db: f32, gesture_id: u64 },
-    SendTapToggled { strip: String, send_id: String, pre_fader: bool, gesture_id: u64 },
-    SendRemoved { strip: String, send_id: String, gesture_id: u64 },
+    GainChanged { strip: String, send_id: String, gain_db: f32, gesture_id: u64 },
+    TapToggled { strip: String, send_id: String, pre_fader: bool, gesture_id: u64 },
+    Removed { strip: String, send_id: String, gesture_id: u64 },
 }
 
 pub trait SendStripHost {
@@ -75,12 +75,12 @@ pub fn reduce<S: SendStripHost>(s: &mut S, action: SendStripAction) -> Vec<SendS
     ui.gesture_seq += 1;
     let id = ui.gesture_seq;
     vec![match action {
-        SendStripAction::SetGain { gain_db, .. } => SendStripIntent::SendGainChanged { strip, send_id, gain_db, gesture_id: id },
+        SendStripAction::SetGain { gain_db, .. } => SendStripIntent::GainChanged { strip, send_id, gain_db, gesture_id: id },
         SendStripAction::ToggleTap { .. } => {
             let pre = s.send_strip_model(&strip).and_then(|m| m.sends.iter().find(|sd| sd.send_id == send_id)).map(|sd| !sd.pre_fader).unwrap_or(false);
-            SendStripIntent::SendTapToggled { strip, send_id, pre_fader: pre, gesture_id: id }
+            SendStripIntent::TapToggled { strip, send_id, pre_fader: pre, gesture_id: id }
         }
-        SendStripAction::Remove { .. } => SendStripIntent::SendRemoved { strip, send_id, gesture_id: id },
+        SendStripAction::Remove { .. } => SendStripIntent::Removed { strip, send_id, gesture_id: id },
     }]
 }
 

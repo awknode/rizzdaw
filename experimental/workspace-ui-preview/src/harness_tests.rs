@@ -7677,13 +7677,13 @@ fn uiw99_send_strip_mounted_labeled_tap_db_removal() {
     let (tx2, ty2) = rt.find("wui-send-snd-tap-s1").unwrap();
     rt.pointer_move(tx2, ty2); rt.pointer_down(tx2, ty2); rt.frame(0.016); rt.pointer_up(tx2, ty2);
     rt.frame(0.016);
-    assert!(rt.state.log[before..].iter().any(|l| l.contains("SendTapToggled") && l.contains("s1") && l.contains("pre_fader: true")), "mounted tap toggle: {:?}", &rt.state.log[before..]);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("TapToggled") && l.contains("s1") && l.contains("pre_fader: true")), "mounted tap toggle: {:?}", &rt.state.log[before..]);
     // Explicit removal through real mounted press.
     let before2 = rt.state.log.len();
     let (rx, ry) = rt.find("wui-send-snd-remove-s1").unwrap();
     rt.pointer_move(rx, ry); rt.pointer_down(rx, ry); rt.frame(0.016); rt.pointer_up(rx, ry);
     rt.frame(0.016);
-    assert!(rt.state.log[before2..].iter().any(|l| l.contains("SendRemoved") && l.contains("s1")), "mounted removal: {:?}", &rt.state.log[before2..]);
+    assert!(rt.state.log[before2..].iter().any(|l| l.contains("Removed") && l.contains("s1")), "mounted removal: {:?}", &rt.state.log[before2..]);
 }
 
 #[test]
@@ -7698,7 +7698,7 @@ fn uiw100_generation_bound_across_send_reorder() {
     let before = rt.state.log.len();
     key(&mut rt, Key::Up);
     rt.frame(0.016);
-    assert!(rt.state.log[before..].iter().any(|l| l.contains("SendGainChanged") && l.contains("s2") && l.contains("-5.5")), "keyboard gain exact 0.5 step: {:?}", &rt.state.log[before..]);
+    assert!(rt.state.log[before..].iter().any(|l| l.contains("GainChanged") && l.contains("s2") && l.contains("-5.5")), "keyboard gain exact 0.5 step: {:?}", &rt.state.log[before..]);
     // Reorder: swap sends, bump revision — a gesture with old revision refuses.
     rt.update(|s, _tx| {
         let m = &mut s.send_strips[0];
