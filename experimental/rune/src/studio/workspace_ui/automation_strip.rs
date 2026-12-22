@@ -34,9 +34,7 @@ pub fn format_value(kind: PointValueKind, v: f32) -> String {
         }
         PointValueKind::Db => format!("{v:+.1} dB"),
         PointValueKind::Seconds => {
-            if v.abs() < 0.001 {
-                format!("{:+.0} ms", v * 1000.0)
-            } else if v.abs() < 1.0 {
+            if v.abs() < 1.0 {
                 format!("{:+.0} ms", v * 1000.0)
             } else {
                 format!("{v:+.2} s")
