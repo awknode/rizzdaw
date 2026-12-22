@@ -108,6 +108,83 @@ fn split_velocity_buttons_target_selected_notes_not_step_entry() -> anyhow::Resu
     Ok(())
 }
 
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn compact_velocity_shapes_preview_cancel_commit_and_undo() -> anyhow::Result<()> {
+    let mut rt = select_pair_in(super::tests::studio_runtime_sized(760., 260.)?)?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let mut expected = published(&rt.state);
+    rt.click("notes-scale-velocity");
+    rt.frame(0.016);
+    assert!(rt.find("notes-shape-entry").is_some());
+    rt.paste("50%");
+    rt.frame(0.016);
+    let draft = super::length::velocity_preview(&rt.state, &grid.notes).unwrap();
+    assert_eq!(&draft[..3], &[44, 48, 107]);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Escape);
+    assert!(rt.find("notes-shape-entry").is_none());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+
+    key(&mut rt, rune::Key::Text("v".into()));
+    rt.paste("50");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    expected[0].3 = 44;
+    expected[1].3 = 48;
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    let scaled = rt.state.song.doc().clone();
+
+    rt.click("notes-ramp-velocity");
+    rt.frame(0.016);
+    rt.paste("111 40 out");
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&scaled, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    expected[0].3 = 111;
+    expected[1].3 = 40;
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&scaled, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[cfg(feature = "workspace-experimental")]
+#[test]
+fn velocity_entry_refuses_a_new_revision_even_with_original_clip_and_selection()
+-> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let grid = Controller::midi_grid(&source)?;
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    key(&mut rt, rune::Key::Text("v".into()));
+    rt.paste("100%");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    key(&mut rt, rune::Key::Text("m".into()));
+    rt.paste("10 120 in");
+    rt.frame(0.016);
+    assert!(super::length::velocity_preview(&rt.state, &grid.notes).is_some());
+    rt.state.song.ctl.set_loop(Some((123, 2345)), false)?;
+    let changed = rt.state.song.doc().clone();
+    assert!(Arc::ptr_eq(&source, current(&rt.state).unwrap()));
+    assert_pair_selected(&rt.state);
+    assert!(super::length::velocity_preview(&rt.state, &grid.notes).is_none());
+    key(&mut rt, rune::Key::Enter);
+    assert!(Arc::ptr_eq(&changed, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    Ok(())
+}
+
 #[test]
 fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> anyhow::Result<()> {
     let mut rt = studio_runtime()?;

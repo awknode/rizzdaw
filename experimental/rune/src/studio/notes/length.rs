@@ -17,6 +17,7 @@ enum Command {
     Ratchet,
     Strum,
     Accent,
+    Velocity(expression::Mode),
     Onsets,
     LoopCopy {
         rate: u32,
@@ -202,6 +203,7 @@ pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
         Command::Ratchet => ("notes-ratchet-entry", "notes-grid"),
         Command::Strum => ("notes-strum-entry", "notes-grid"),
         Command::Accent => ("notes-accent-entry", "notes-grid"),
+        Command::Velocity(_) => ("notes-shape-entry", "notes-grid"),
         Command::Onsets => ("notes-onsets-entry", "notes-grid"),
         Command::LoopCopy { .. } => ("notes-apply-loop-copy", "notes-grid"),
         Command::Move(_) => ("notes-apply-move", "notes-grid"),
@@ -426,6 +428,10 @@ pub(super) fn accent_entry(s: &mut Studio, tx: &mut Tx) {
     open_pattern(s, tx, Command::Accent);
 }
 
+pub(super) fn velocity_entry(s: &mut Studio, tx: &mut Tx, mode: expression::Mode) {
+    open_pattern(s, tx, Command::Velocity(mode));
+}
+
 fn parse_accent(text: &str) -> Option<(usize, i16)> {
     if text.len() > 32 {
         return None;
@@ -461,7 +467,12 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         return;
     }
     if group.is_empty() {
-        s.notice = "Select notes to repeat".into();
+        s.notice = if matches!(command, Command::Velocity(_)) {
+            "Select notes to shape velocity"
+        } else {
+            "Select notes to repeat"
+        }
+        .into();
         return;
     }
     // A locked or linked recipe may still be inspected, but must never
@@ -481,6 +492,14 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         s.notice = "Selection changed · select notes again".into();
         return;
     }
+    if matches!(command, Command::Velocity(expression::Mode::Ramp))
+        && group
+            .iter()
+            .all(|&i| grid.notes[i].start == grid.notes[group[0]].start)
+    {
+        s.notice = "Ramp needs two different attack times".into();
+        return;
+    }
     if matches!(command, Command::Strum)
         && group
             .iter()
@@ -496,6 +515,7 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         command,
     };
     let (field, message) = match command {
+        Command::Velocity(mode) => ("notes-shape-entry", format!("{} · Enter applies · Esc cancels", mode.hint())),
         Command::Accent => ("notes-accent-entry", "Accent every nth attack · e.g. 2 +10 · chords count once · includes selected trimmed notes".into()),
         Command::Strum => (
             "notes-strum-entry",
@@ -535,6 +555,45 @@ fn levels(notes: &[MidiNote]) -> Option<String> {
     } else {
         format!("{lo}–{hi}")
     })
+}
+
+/// Indexed by original note identity. Keep the drag/step-entry data intact:
+/// only the painted velocity stems, readout and cell colour use the draft.
+pub(super) fn velocity_preview(s: &Studio, notes: &[MidiNote]) -> Option<Vec<u8>> {
+    let entry = &s.notes.length;
+    let target = entry.target.as_ref()?;
+    let Command::Velocity(mode) = target.command else {
+        return None;
+    };
+    target.resolve(s)?;
+    s.song.ctl.ensure_midi_batch_ready().ok()?;
+    let changes = mode.plan(notes, &target.group, &entry.edit.text).ok()?;
+    let mut values: Vec<_> = notes.iter().map(|n| n.velocity).collect();
+    for (index, velocity) in changes {
+        values[index] = velocity;
+    }
+    Some(values)
+}
+
+pub(super) fn velocity_hint(s: &Studio, preview: Option<&[u8]>) -> Option<String> {
+    let target = s.notes.length.target.as_ref()?;
+    let Command::Velocity(mode) = target.command else {
+        return None;
+    };
+    target.resolve(s)?;
+    if let Some(levels) = preview {
+        let mut selected = target.group.iter().map(|&i| levels[i]);
+        let first = selected.next()?;
+        let (min, max) = selected.fold((first, first), |(a, b), v| (a.min(v), b.max(v)));
+        return Some(format!("Vel {min}–{max} · {} selected", target.group.len()));
+    }
+    Some(
+        match mode {
+            expression::Mode::Scale => "Scale · 80%",
+            expression::Mode::Ramp => "Ramp · 40 110 in",
+        }
+        .into(),
+    )
 }
 
 pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String, String)> {
@@ -595,7 +654,10 @@ pub(super) fn preview<'a>(
 ) -> Option<std::borrow::Cow<'a, [MidiNote]>> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
-    if matches!(target.command, Command::Length(_) | Command::Onsets) {
+    if matches!(
+        target.command,
+        Command::Length(_) | Command::Onsets | Command::Velocity(_)
+    ) {
         return None;
     }
     let source = target.resolve(s)?;
@@ -715,6 +777,35 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
             s.notes.length.message.clone_from(&s.notice);
             tx.focus("notes-onsets-entry", false);
         }
+        return;
+    }
+    if let Command::Velocity(mode) = target.command {
+        if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+            s.notice = "Finish the note gesture first".into();
+        } else {
+            let mut count = 0;
+            let text = s.notes.length.edit.text.clone();
+            batch::edit_selection(s, &source, |ctl, group| {
+                ctl.ensure_midi_batch_ready()?;
+                let grid = Controller::midi_grid(&source)?;
+                let mut changes = mode.plan(&grid.notes, group, &text)?;
+                changes.retain(|&(i, v)| grid.notes[i].velocity != v);
+                count = changes.len();
+                if count == 0 {
+                    return Ok(());
+                }
+                ctl.set_note_velocities(&source, &changes)
+            });
+            if s.notice.is_empty() {
+                cancel(s);
+                s.notice = format!("Velocity · {count} notes changed");
+                tx.focus("notes-grid", false);
+                return;
+            }
+        }
+        s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
+        tx.focus("notes-shape-entry", false);
         return;
     }
     if let Command::Accent = target.command {
@@ -894,6 +985,12 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
             "Type 2 +10 to raise every second selected attack by ten, or 1 -5 to soften all. Chords count once. Enter applies. Escape cancels.",
             "notes-grid",
         ),
+        Command::Velocity(mode) if repeat => (
+            "notes-shape-entry",
+            format!("Velocity for {count} selected notes. {}", mode.hint()),
+            mode.hint(),
+            "notes-grid",
+        ),
         Command::Strum if repeat => (
             "notes-strum-entry",
             format!("Strum {count} voices by signed whole ticks"),
@@ -919,7 +1016,14 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
             .key(key)
             .label(label)
             .single_line()
-            .size(62. * p.scale, 22. * p.scale)
+            .size(
+                if matches!(target.command, Command::Velocity(_)) {
+                    78.
+                } else {
+                    62.
+                } * p.scale,
+                22. * p.scale,
+            )
             .padding(3.)
             .color(p.ink)
             .fill(p.bg)

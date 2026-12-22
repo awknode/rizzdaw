@@ -13,6 +13,8 @@ use std::sync::{Arc, Weak};
 
 #[path = "notes/batch.rs"]
 mod batch;
+#[path = "notes/expression.rs"]
+mod expression;
 #[cfg(test)]
 #[path = "notes/group_journey.rs"]
 mod group_journey;
@@ -37,6 +39,7 @@ mod viewport_tests;
 #[derive(Clone, Copy, Default)]
 struct NotesTiers {
     summary: bool,
+    shape: bool,
     /// h < 230: the whole bottom control strip and the velocity lane hide.
     cramped: bool,
     /// w < 1050: the quantize/shift-all pattern cluster hides.
@@ -1306,6 +1309,18 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
         rune::Key::Text(ref key) if key == "o" => return pick_onset(s, tx),
+        rune::Key::Text(ref key)
+            if cfg!(feature = "workspace-experimental") && (key == "v" || key == "m") =>
+        {
+            let mode = if key == "v" {
+                expression::Mode::Scale
+            } else {
+                expression::Mode::Ramp
+            };
+            length::velocity_entry(s, tx, mode);
+            tx.instant();
+            return true;
+        }
         rune::Key::Text(ref key) if key == "q" => {
             pick_duration(s);
             tx.instant();
@@ -1420,6 +1435,10 @@ const NEW_LENGTHS: [(&str, i64); 4] = [
 ];
 const PATTERN_DELTAS: [i8; 3] = [0, -1, 1];
 const VELOCITY_DELTAS: [i8; 4] = [-10, -1, 1, 10];
+const SHAPES: [(&str, expression::Mode); 2] = [
+    ("notes-scale-velocity", expression::Mode::Scale),
+    ("notes-ramp-velocity", expression::Mode::Ramp),
+];
 const SNAP_ACTIONS: [(&str, u8); 2] = [("notes-snap-50", 50), ("notes-snap-100", 100)];
 /// (shift, resize, pitch) tuples mirroring the edit-row construction order.
 const EDIT_ACTIONS: [(i64, i64, i8); 8] = [
@@ -1539,6 +1558,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-scale-root".to_owned(), true));
     }
     let selected = selected_note_index(s, clip);
+    if tiers.shape && selected.is_some() && s.notes.batch.multiple() {
+        items.extend(SHAPES.map(|(key, _)| (key.to_owned(), true)));
+    }
     if selected.is_some() {
         items.extend(SNAP_ACTIONS.map(|(key, _)| (key.to_owned(), true)));
     }
@@ -1684,6 +1706,8 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let items = toolbar_model(s);
     if let Some(
         old @ ("notes-edge"
+        | "notes-scale-velocity"
+        | "notes-ramp-velocity"
         | "notes-length"
         | "notes-step-back"
         | "notes-step-insert"
@@ -1959,6 +1983,10 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
 }
 
 fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
+    if let Some((_, mode)) = SHAPES.into_iter().find(|(name, _)| *name == key) {
+        length::velocity_entry(s, tx, mode);
+        return true;
+    }
     if key == "notes-length" {
         length::open(s, tx);
         return true;
@@ -2202,7 +2230,28 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // put. In slim mode Snap sits directly beside the right-anchored append.
     let slim = w < 850. * u;
     let snap_x = w - if slim { 456. } else { 678. } * u;
-    let summary_x = (w - 1036. * u).max(160. * u);
+    let repeat_field = length::field(s, p, true);
+    let repeating = repeat_field.is_some();
+    // When editing a group, give the two shape actions first claim on the
+    // title slot. The pinned entry replaces them; Snap never moves.
+    let shape = cfg!(feature = "workspace-experimental")
+        && !repeating
+        && s.notes.batch.multiple()
+        && current(s).is_some_and(|c| selected_note_index(s, c).is_some());
+    let short_shape = snap_x < 248. * u;
+    let shape_span = if !shape {
+        0.
+    } else if short_shape {
+        84.
+    } else {
+        152.
+    } * u;
+    let header_slot = if repeating {
+        174. * u
+    } else {
+        160. * u + shape_span
+    };
+    let summary_x = (w - 1036. * u).max(header_slot);
     // At intermediate widths the clip arrows and Snap fit, but showing
     // the selection summary as well would leave no room for the title.
     let preview = batch::preview_caption(s);
@@ -2226,16 +2275,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         p.label(title, 14., 650., p.accent)
     };
-    let repeat_field = length::field(s, p, true);
-    let repeating = repeat_field.is_some();
     if let Some(field) = repeat_field {
         panel = panel.child(field.absolute(title_start, 14. * u));
-    } else {
+    } else if !shape || title_end - title_start - shape_span >= 40. * u {
         panel = panel.child(
             headline
-                .size((title_end - title_start - 8. * u).max(0.), 20. * u)
+                .size(
+                    (title_end - title_start - shape_span - 8. * u).max(0.),
+                    20. * u,
+                )
                 .truncate()
-                .absolute(title_start, 16. * u),
+                .absolute(title_start + shape_span, 16. * u),
         );
     }
     if rizz_engine::freeze::is_frozen(track) {
@@ -2267,6 +2317,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } * u;
     let tiers = NotesTiers {
         summary: show_summary,
+        shape,
         // Length spans 690..752; velocity starts at w-344, Remove at w-106.
         length: !cramped && (w >= 1100. * u || (narrow && w >= 860. * u)),
         cramped,
@@ -2500,6 +2551,39 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     }
     if let Some(primary) = selected {
+        if shape {
+            let revision = s.song.ctl.document_revision();
+            let group = batch::indices(s, clip);
+            for (j, (key, mode)) in SHAPES.into_iter().enumerate() {
+                let source = clip.clone();
+                let expected = group.clone();
+                let (face, dx, width) = match (short_shape, j) {
+                    (true, 0) => ("×%", 0., 32.),
+                    (true, _) => ("Ramp", 36., 44.),
+                    (false, 0) => ("Vel ×%", 0., 70.),
+                    (false, _) => ("Vel ramp", 74., 74.),
+                };
+                let shortcut = if j == 0 { "V" } else { "M" };
+                let help = format!("{} Grid: {shortcut}", mode.hint());
+                let button = p
+                    .control(key, face, width, false, |_| {})
+                    .label(help.clone())
+                    .help(help)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        if s.song.ctl.document_revision() == revision
+                            && current(s).is_some_and(|c| Arc::ptr_eq(c, &source))
+                            && batch::indices(s, &source) == expected
+                        {
+                            length::velocity_entry(s, tx, mode);
+                            tx.instant();
+                        }
+                    });
+                toolbar = toolbar.child(
+                    toolbar_wire(button, key, cursor_key.as_deref() == Some(key), p.accent)
+                        .absolute(title_start + dx * u, 10. * u),
+                );
+            }
+        }
         // Keep both selection snap actions beside the file controls at all widths.
         for (j, (key, strength)) in SNAP_ACTIONS.into_iter().enumerate() {
             let source = clip.clone();
@@ -2828,6 +2912,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .notes
         .batch
         .insertion(clip, s.song.ctl.document_revision());
+    let shaped = length::velocity_preview(s, &grid.notes);
+    let hint_width = title_end - title_start - 92. * u;
+    if hint_width >= 90. * u
+        && let Some(hint) = length::velocity_hint(s, shaped.as_deref())
+    {
+        panel = panel.child(
+            p.label(hint, 12., 600., p.accent)
+                .key("roll-shape-hint")
+                .size(hint_width, 18. * u)
+                .truncate()
+                .absolute(title_start + 86. * u, 16. * u),
+        );
+    }
+    let level = |i: usize| shaped.as_ref().map_or(grid.notes[i].velocity, |v| v[i]);
     let mut preview_cells = vec![false; hits.len()];
     if let Some(drag) = s
         .notes
@@ -2867,7 +2965,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let offset = (n.key - low) as i64 * vis_cols;
         let relative = n.start - base;
         if (0..span).contains(&relative) {
-            attacks.push((index, (relative / grid.step) as usize, n.velocity));
+            attacks.push((index, (relative / grid.step) as usize, level(index)));
             let hit = &mut hits[(offset + relative / grid.step) as usize];
             if Some(index) == selected || !hit.is_some_and(|i| s.notes.batch.contains(selected, i))
             {
@@ -2893,12 +2991,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
-                "Ctrl+Shift+H accents every nth selected attack, counting chords once. ",
+                "Ctrl+Shift+H accents every nth selected attack, counting chords once. {}",
                 "Ctrl+Shift+Up doubles the loop from its start, Ctrl+Shift+Down halves an even tick span. Shift+Page Up or Page Down doubles or halves the loop while keeping its end fixed. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
                 "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+Shift+U selects all attacks at the primary note's onset. Ctrl+Shift+G selects attacks between two source ticks, excluding the end. ",
                 "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."
             ),
-            clip.name()
+            clip.name(),
+            if cfg!(feature = "workspace-experimental") { "V scales selected velocities by percent. M draws a velocity ramp by source tick. " } else { "" }
         ))
         .row_count(rows as usize)
         .column_count(vis_cols as usize)
@@ -3116,7 +3215,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let hit = hits[slot];
             let active = hit.is_some_and(|i| s.notes.batch.contains(selected, i));
             let velocity_at = |i: usize| {
-                let value = grid.notes[i].velocity;
+                let value = level(i);
                 #[cfg(feature = "workspace-experimental")]
                 if let Some(stroke) = stroke {
                     return stroke.preview(i, col as usize, value);
@@ -3556,14 +3655,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 stroke,
                 |i| s.notes.batch.contains(selected, i),
             );
-            panel = performance::readout(
-                panel,
-                p,
-                lane_y,
-                lane_h,
-                stroke,
-                selected.map(|i| grid.notes[i].velocity),
-            );
+            panel = performance::readout(panel, p, lane_y, lane_h, stroke, selected.map(level));
         }
         #[cfg(not(feature = "workspace-experimental"))]
         {
