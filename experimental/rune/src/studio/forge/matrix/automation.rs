@@ -33,21 +33,33 @@ enum Change {
 #[derive(Clone, Copy)]
 struct Address {
     row: Row,
+    session: rizz_core::ProjectId,
+    compare: u64,
     revision: u64,
     tick: i64,
 }
 
 impl Address {
     fn current(self, s: &Studio) -> bool {
-        self.row.current(s)
+        self.session == s.session_id
+            && self.row.current(s)
             && !s.playing
             && !s.record.active()
             && s.position.max(0) == self.tick
             && s.song.ctl.document_revision() == self.revision
-            && s.forge.editor.as_ref().is_some_and(|e| !e.dirty())
+            && s.forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| !e.dirty() && e.compare.compare_revision() == self.compare)
     }
 
-    fn apply(self, s: &mut Studio, tx: &mut Tx, change: Change, action: &'static str) {
+    fn commit(
+        self,
+        s: &mut Studio,
+        tx: &mut Tx,
+        focus: &'static str,
+        edit: impl FnOnce(&mut crate::Controller, Target) -> anyhow::Result<()>,
+    ) {
         if tx.key_repeat() || !self.current(s) {
             return;
         }
@@ -59,8 +71,33 @@ impl Address {
             ..self.row.target
         };
         let slot = self.row.slot;
+        s.run(move |ctl| edit(ctl, target));
+        if s.notice.is_empty() {
+            let changed = s.song.ctl.document_revision() != self.revision;
+            if changed && !binding.finish(s) {
+                s.notice = "Depth edited · reopen Forge to refresh the editor".into();
+            } else if focus == "exact" {
+                // Even an unchanged submission retires the input.
+                dock::focus(s, tx, format!("forge-deep-matrix.{slot}.depth"));
+            } else if changed {
+                let key = format!("forge-depth-{slot}-{focus}");
+                dock::focus(s, tx, &key);
+                tx.scroll_into_view(key);
+            }
+        }
+        tx.instant();
+    }
+
+    fn apply(self, s: &mut Studio, tx: &mut Tx, change: Change, action: &'static str) {
+        let focus = match (action, change) {
+            ("down", Change::Write(v)) if v > -1. => "down",
+            ("up", Change::Write(v)) if v < 1. => "up",
+            ("exact", _) => "exact",
+            _ => "write",
+        };
+        let slot = self.row.slot;
         let tick = self.tick;
-        s.run(move |ctl| {
+        self.commit(s, tx, focus, move |ctl, target| {
             let track = ctl
                 .project()
                 .track(target.track)
@@ -92,25 +129,47 @@ impl Address {
             }
             ctl.edit_matrix_depth(target, slot as u8, points)
         });
-        if s.notice.is_empty() {
-            let changed = s.song.ctl.document_revision() != self.revision;
-            if changed && !binding.finish(s) {
-                s.notice = "Depth edited · reopen Forge to refresh the editor".into();
-            } else if action == "exact" {
-                // Even an unchanged submission retires the input.
-                dock::focus(s, tx, format!("forge-deep-matrix.{slot}.depth"));
-            } else if changed {
-                let field = match (action, change) {
-                    ("down", Change::Write(v)) if v > -1. => "down",
-                    ("up", Change::Write(v)) if v < 1. => "up",
-                    _ => "write",
-                };
-                let focus = format!("forge-depth-{slot}-{field}");
-                dock::focus(s, tx, &focus);
-                tx.scroll_into_view(focus);
-            }
+    }
+
+    fn bar_button(self, points: &[Point], copy: bool, reason: Option<&str>, dock: &Dock) -> El {
+        let (id, name) = if copy {
+            ("copy-bar", "Copy bar")
+        } else {
+            ("move-bar", "Move bar")
+        };
+        let slot = self.row.slot;
+        let tick = self.tick;
+        let key = format!("forge-depth-{slot}-{id}");
+        let range = crate::Controller::matrix_depth_bar_range(points, tick, copy);
+        let active = reason.is_none() && range.is_ok();
+        let detail = match (reason, range) {
+            (Some(why), _) | (None, Err(why)) => why.to_owned(),
+            (None, Ok(range)) => format!(
+                "{} depth points · one bar from tick {tick} to the next bar at tick {} · undoable",
+                range.len(),
+                tick + rizz_core::time::TICKS_PER_BAR
+            ),
+        };
+        let label = format!("Matrix {slot} · {name} · {detail}");
+        // 336 px for the point controls, then two 74 px buttons and two gaps.
+        let face = fx::button(self.row.t, &key, name, 74., false, active, |_| {})
+            .label(label.clone())
+            .help(label);
+        if !active {
+            return face;
         }
-        tx.instant();
+        dock.button(face, key, move |s, tx| {
+            // Both actions become unavailable after success. Next is now
+            // guaranteed to have a destination on the precision strip.
+            let focus = if cfg!(feature = "workspace-experimental") {
+                "next"
+            } else {
+                "write"
+            };
+            self.commit(s, tx, focus, |ctl, target| {
+                ctl.shift_matrix_depth_bar(target, slot as u8, tick, copy)
+            });
+        })
     }
 }
 
@@ -143,9 +202,9 @@ pub(super) fn view(
     } else {
         None
     };
-    let title = reason
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("Depth automation · tick {tick} · ±1% per step"));
+    let title = reason.map(str::to_owned).unwrap_or_else(|| {
+        format!("Depth automation · tick {tick} · ±1% · Copy / move one bar forward")
+    });
     let mut body = col()
         .size(w, height(view.rows.len()) - MATRIX_SECTION_SPACING)
         .gap(6.)
@@ -165,6 +224,12 @@ pub(super) fn view(
                 t,
                 enabled,
             },
+            session: s.session_id,
+            compare: s
+                .forge
+                .editor
+                .as_ref()
+                .map_or(0, |e| e.compare.compare_revision()),
             revision,
             tick,
         };
@@ -245,6 +310,13 @@ pub(super) fn view(
                 button
             });
         }
+        let bar_reason = reason.or_else(|| {
+            (!address.current(s) || manual.is_none())
+                .then_some("Finish the current Forge edit first")
+        });
+        for copy in [true, false] {
+            line = line.child(address.bar_button(points, copy, bar_reason, dock));
+        }
         body = body.child(line);
         #[cfg(feature = "workspace-experimental")]
         {
@@ -252,6 +324,67 @@ pub(super) fn view(
         }
     }
     body
+}
+
+#[cfg(test)]
+#[test]
+fn compact_bar_controls_copy_by_keyboard_and_move_by_click() -> anyhow::Result<()> {
+    use std::sync::Arc;
+    let folder = rizzdaw_cli::Staging::new(&std::env::temp_dir())?;
+    let path = crate::Controller::create(&folder.path().join("MatrixBars.rizz"))?;
+    let mut score = crate::Score::load(&path, true)?;
+    let id = score.ctl.add_forge_track("Gold Finch")?;
+    score.reindex();
+    let mut s = Studio::new(score);
+    crate::forge::open_first_editor_matrix(&mut s);
+    let mut rt = rune::Runtime::new(
+        s,
+        |s: &Studio, _: &mut rune::Cx<Studio>| crate::forge::view(s, 516., 1100.),
+        (516., 1100.),
+        rune::Env::new(true, 1.),
+    );
+    let ticks = |s: &Studio| {
+        let lanes = Lanes::read(s.song.doc().track(id).unwrap()).unwrap();
+        lanes.lanes[0]
+            .points
+            .iter()
+            .map(|p| p.tick)
+            .collect::<Vec<_>>()
+    };
+    rt.frame(0.016);
+    rt.click("forge-depth-1-write");
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    let revision = rt.state.song.ctl.document_revision();
+    let copy = "forge-depth-1-copy-bar";
+    let move_bar = "forge-depth-1-move-bar";
+    let (cx, cy) = rt.find(copy).unwrap();
+    let (mx, my) = rt.find(move_bar).unwrap();
+    assert!(mx >= cx + 74. && mx + 37. <= 516. && cy == my);
+    rt.update(|s, tx| dock::focus(s, tx, copy));
+    rt.frame(0.016);
+    let enter = rune::KeyEvent::from(Key::Enter);
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.016);
+    assert_eq!(ticks(&rt.state), [0, 3840]);
+    let copied = rt.state.song.doc().clone();
+    rt.click(move_bar); // occupied destination
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&copied, rt.state.song.doc()));
+    rt.update(|s, tx| {
+        s.position = 3840;
+        tx.instant();
+    });
+    rt.frame(0.016);
+    rt.click(move_bar);
+    rt.frame(0.016);
+    assert_eq!(ticks(&rt.state), [0, 7680]);
+    assert_eq!(rt.state.song.ctl.document_revision(), revision + 2);
+    assert!(rt.state.forge.editor.as_ref().unwrap().current(&rt.state));
+    assert!(rt.state.song.ctl.undo()? && Arc::ptr_eq(&copied, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo()? && Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
 }
 
 #[cfg(test)]
