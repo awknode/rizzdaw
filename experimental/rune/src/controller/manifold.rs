@@ -395,6 +395,20 @@ impl DocumentController {
             anyhow::bail!("Move the clips in Arrange first")
         };
         Self::editable_midi_grid(track, clip)?;
+        // Ordinary note and arrangement edits check for literal `true`. A
+        // legacy lock we cannot interpret isn't permission to relocate a clip.
+        let data: Map<String, Value> = serde_json::from_str(
+            clip.passthrough()
+                .as_json()
+                .context("Missing MIDI recipe")?,
+        )?;
+        for key in ["locked", "org.rizzdaw.locked"] {
+            ensure!(
+                data.get(key)
+                    .is_none_or(|value| value.as_bool() == Some(false)),
+                "Unsupported clip lock metadata"
+            );
+        }
         // Reuse the arrangement membership checks for pairs, locks, links and
         // metadata outside the snapshot. Nothing enters the system clipboard.
         self.copy_clip(clip.id())?;

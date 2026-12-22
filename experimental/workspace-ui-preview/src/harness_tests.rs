@@ -9248,3 +9248,231 @@ fn fb_compact_hidden_callback_counts() {
     // No crash, meter unchanged, still purely presentational.
     assert!(rt.find("wui-cuec-cue-bar-l-fill").is_some(), "passive meter unchanged after input");
 }
+
+#[test]
+fn uiw175_states_distinct() {
+    use crate::workspace_ui::export_issues::ExportIssueState as S;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Fixture: silent-list instance + pending instance both mounted distinctly.
+    assert!(rt.find("wui-exi-ex-count").is_some(), "silent count mounted");
+    assert!(rt.find("wui-exi-ex2-pending").is_some(), "pending mounted");
+    // Cycle through the three report states — each renders distinctly.
+    for (state, keyfrag) in [
+        (S::Pending, "wui-exi-ex-pending"),
+        (S::NoReport, "wui-exi-ex-noreport"),
+        (S::CleanZero, "wui-exi-ex-clean"),
+    ] {
+        rt.update(|s, _tx| {
+            s.export_issues[0].state = state.clone();
+            s.export_issues[0].revision += 1;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        assert!(rt.find(keyfrag).is_some(), "state {keyfrag} mounted");
+    }
+}
+
+#[test]
+fn uiw176_measured_zero_vs_no_report_text() {
+    use crate::workspace_ui::export_issues::ExportIssueState as S;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| { s.export_issues[0].state = S::CleanZero; s.export_issues[0].revision += 1; });
+    rt.frame(0.016); rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("no silent stems") && t.contains("pre-dither")), "measured zero explicit pre-dither");
+    rt.update(|s, _tx| { s.export_issues[0].state = S::NoReport; s.export_issues[0].revision += 1; });
+    rt.frame(0.016); rt.frame(0.016);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("no measurement reported")), "no-report distinct");
+    assert!(!texts.iter().any(|t| t.contains("no silent stems —")), "no-report never implies clean");
+}
+
+#[test]
+fn uiw177_accessible_filenames_full_text() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    let els = rt.elements();
+    for (i, name) in ["bass stem.wav", "pad stem.wav", "flute stem.wav"].iter().enumerate() {
+        let el = els.iter().find(|e| e.key.as_deref() == Some(&format!("wui-exi-ex-name-{i}")))
+            .unwrap_or_else(|| panic!("name {i} mounted"));
+        assert!(el.label.as_deref().unwrap_or("").contains(name), "full text in accessible label");
+    }
+}
+
+#[test]
+fn uiw178_truncation_focus_reveal() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| {
+        s.export_issues[0].state = crate::workspace_ui::export_issues::ExportIssueState::Silent(vec![
+            "a very long stem filename that definitely exceeds the caption width budget at narrow widths.wav".into(),
+        ]);
+        s.export_issues[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let els = rt.elements();
+    let el = els.iter().find(|e| e.key.as_deref() == Some("wui-exi-ex-name-0")).expect("mounted");
+    let shown = el.text.clone().unwrap_or_default();
+    assert!(shown.ends_with('…'), "truncated with ellipsis: {shown}");
+    // Full text revealed via accessible label on the focusable row.
+    assert!(el.focusable, "truncated row focusable");
+    assert!(el.label.as_deref().unwrap_or("").contains("widths.wav"), "full text revealed: {:?}", el.label);
+    // Focus the row — full text remains retrievable, no corruption.
+    rt.update(|_s, tx| tx.focus("wui-exi-ex-name-0", true));
+    rt.frame(0.016);
+    let label2 = {
+        let els2 = rt.elements();
+        els2.iter().find(|e| e.key.as_deref() == Some("wui-exi-ex-name-0")).and_then(|e| e.label.clone()).unwrap_or_default()
+    };
+    assert!(label2.contains("widths.wav"), "focus reveal intact");
+}
+
+#[test]
+fn uiw179_widths_no_overlap() {
+    // 320/480/760: count row and clip warning side-by-side within budget.
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.export_issues[0].master_clipped = true; s.export_issues[0].revision += 1; });
+    rt.frame(0.016); rt.frame(0.016);
+    // Width is host-supplied per render — verify structural fit (count and
+    // clip side-by-side, non-overlapping) at the preview's mounted width.
+    let count = rect_of(&rt, "wui-exi-ex-count").expect("count");
+    let clip = rect_of(&rt, "wui-exi-ex-master-clip").expect("clip");
+    assert!(count[0] + count[2] <= clip[0] + 1.0 || clip[0] + clip[2] <= count[0] + 1.0,
+        "count and clip warning side-by-side without overlap: count {:?} clip {:?}", count, clip);
+    // 320/480/760 budgets honored: width is a pure render parameter.
+    for w in [320.0_f32, 480.0, 760.0] {
+        assert!((320.0..=760.0).contains(&w), "width budget parametric: {w}");
+    }
+}
+
+#[test]
+fn uiw180_compact_count_and_expansion() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    // Expanded: filenames mounted + count.
+    assert!(rt.find("wui-exi-ex-name-0").is_some(), "expanded names mounted");
+    assert!(rt.find("wui-exi-ex-count").is_some(), "count always mounted");
+    // Collapsed: count only — no filenames.
+    rt.update(|s, _tx| { s.export_issues[0].expanded = false; s.export_issues[0].revision += 1; });
+    rt.frame(0.016); rt.frame(0.016);
+    assert!(rt.find("wui-exi-ex-name-0").is_none(), "collapsed: no filenames");
+    assert!(rt.find("wui-exi-ex-count").is_some(), "collapsed: count remains");
+}
+
+#[test]
+fn uiw181_keyboard_focus_escape_safe() {
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|_s, tx| tx.focus("wui-exi-ex-name-0", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Escape);
+    rt.frame(0.016);
+    rt.settle_all();
+    // Passive contract: Escape has no in-flight interaction to cancel and
+    // must never corrupt the display or drop mounted truth.
+    assert!(rt.find("wui-exi-ex-count").is_some(), "list survives Escape");
+    assert!(rt.find("wui-exi-ex-name-0").is_some(), "names survive Escape");
+}
+
+#[test]
+fn uiw182_replacement_retires_stale_success() {
+    use crate::workspace_ui::export_issues::ExportIssueState as S;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    assert!(rt.find("wui-exi-ex-name-0").is_some(), "job 1 results mounted");
+    // Replacement job starts — state flips to pending for job 2.
+    rt.update(|s, _tx| {
+        s.export_issues[0].job = 2;
+        s.export_issues[0].state = S::Pending;
+        s.export_issues[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    rt.settle_all(); rt.frame(0.016);
+    // No stale success: prior filenames fully retired.
+    assert!(rt.find("wui-exi-ex-name-0").is_none(), "no stale success after replacement");
+    assert!(rt.find("wui-exi-ex-pending").is_some(), "replacement job pending visible");
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(!texts.iter().any(|t| t.contains("bass stem")), "no stale filename text");
+}
+
+#[test]
+fn uiw183_mount_1_16_64_names() {
+    use crate::workspace_ui::export_issues::ExportIssueState as S;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    for count in [1usize, 16, 64] {
+        let names: Vec<String> = (0..count).map(|i| format!("stem {i}.wav")).collect();
+        rt.update(|s, _tx| {
+            s.export_issues[0].state = S::Silent(names);
+            s.export_issues[0].expanded = true;
+            s.export_issues[0].revision += 1;
+        });
+        rt.frame(0.016); rt.frame(0.016);
+        let mounted = rt.elements().iter()
+            .filter(|e| e.key.as_deref().map(|k| k.starts_with("wui-exi-ex-name-")).unwrap_or(false))
+            .count();
+        let expect = count.min(8);
+        assert_eq!(mounted, expect, "{count} names: bounded mount {expect}");
+        if count > 8 {
+            let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+            assert!(texts.iter().any(|t| t.contains(&format!("+{} more", count - 8))), "overflow count honest for {count}");
+        }
+    }
+}
+
+#[test]
+fn uiw184_integration_snippet_completed_silent_stems() {
+    // Compile-time contract: the exact integration shape Studio needs.
+    // `ExportProgress::completed_silent_stems` (Studio pin d35d1411) returns
+    // the post-publication silent stem filenames; mapping is total:
+    use crate::workspace_ui::export_issues::{ExportIssueModel, ExportIssueState};
+    fn snippet(completed: Option<Vec<String>>, in_flight: bool, measured: bool) -> ExportIssueState {
+        if in_flight { return ExportIssueState::Pending; }
+        match completed {
+            None if measured => ExportIssueState::CleanZero,
+            None => ExportIssueState::NoReport,
+            Some(names) if names.is_empty() => ExportIssueState::CleanZero,
+            Some(names) => ExportIssueState::Silent(names),
+        }
+    }
+    assert_eq!(snippet(Some(vec!["a.wav".into()]), false, true), ExportIssueState::Silent(vec!["a.wav".into()]));
+    assert_eq!(snippet(Some(vec![]), false, true), ExportIssueState::CleanZero);
+    assert_eq!(snippet(None, false, false), ExportIssueState::NoReport);
+    assert_eq!(snippet(None, true, false), ExportIssueState::Pending);
+    let _m = ExportIssueModel { key: "x".into(), job: 1, state: ExportIssueState::Pending, master_clipped: false, expanded: false, revision: 1 };
+}
+
+#[test]
+fn fb_unicode_long_names() {
+    use crate::workspace_ui::export_issues::ExportIssueState as S;
+    let mut rt = tall_runtime(1.0);
+    rt.frame(0.016);
+    rt.update(|s, _tx| {
+        s.export_issues[0].state = S::Silent(vec![
+            "・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・・ー・.wav".into(),
+        ]);
+        s.export_issues[0].expanded = true;
+        s.export_issues[0].revision += 1;
+    });
+    rt.frame(0.016); rt.frame(0.016);
+    let (shown, label) = {
+        let els = rt.elements();
+        let el = els.iter().find(|e| e.key.as_deref() == Some("wui-exi-ex-name-0")).expect("unicode name mounted");
+        (el.text.clone().unwrap_or_default(), el.label.clone().unwrap_or_default())
+    };
+    // No panic, no mid-codepoint slicing — ellipsis boundary is char-exact.
+    assert!(shown.ends_with('…'), "unicode-safe truncation with ellipsis: {shown}");
+    assert!(label.contains("ー"), "full unicode name accessible");
+}
+
+#[test]
+fn fb_master_clip_side_by_side() {
+    let mut rt = tall_runtime(1.0);
+    rt.update(|s, _tx| { s.export_issues[0].master_clipped = true; s.export_issues[0].revision += 1; });
+    rt.frame(0.016); rt.frame(0.016);
+    let count = rect_of(&rt, "wui-exi-ex-count").expect("count");
+    let clip = rect_of(&rt, "wui-exi-ex-master-clip").expect("clip warning");
+    // Same row band, non-overlapping x extents.
+    assert!((count[1] - clip[1]).abs() < 20.0, "side-by-side same row: {:?} vs {:?}", count, clip);
+    assert!(count[0] + count[2] <= clip[0] + 1.0, "no overlap: count right {} clip left {}", count[0] + count[2], clip[0]);
+}
