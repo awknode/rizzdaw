@@ -334,3 +334,82 @@ fn incomplete_or_stale_worker_never_publishes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn real_native_part_prints_and_reopens_bit_identically() -> Result<()> {
+    let dir = folder()?;
+    let (mut ctl, id, instance) = part(&dir)?;
+    let mut previous = None;
+    for index in 0..2 {
+        let job = ctl
+            .prepare_manifold_print(id, instance, 960)?
+            .render_native()?;
+        ctl.commit_manifold_print(job)?;
+        let path = dir.0.join(format!("String-{index}.rizz"));
+        ctl.save_as(&path)?;
+        drop(ctl);
+        ctl = DocumentController::open(&path, true)?;
+        let snapshot = ctl.project().clone();
+        let media = &snapshot.media()[&snapshot.track(id).unwrap().clips()[0].media()];
+        let samples = hound::WavReader::open(media.path_absolute())?
+            .into_samples::<f32>()
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(samples.iter().all(|x| x.is_finite()));
+        assert!(samples.iter().any(|x| x.abs() > 0.001));
+        assert!(samples.iter().rev().take(512).all(|x| *x == 0.));
+        if let Some(expected) = previous {
+            assert_eq!(media.content_hash(), &expected);
+        }
+        previous = Some(media.content_hash().clone());
+        ctl.restore_manifold_part(&snapshot, id, instance)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn live_retrigger_while_pedalled_and_release_with_unsupported_cc() -> Result<()> {
+    use crate::controller::monitor::Input;
+    let state = Instrument::new(TrackId::new());
+    let mut voice = voice::Audition::prepare(&state, 48000)?;
+    let mut left = [0.; 2048];
+    let mut right = [0.; 2048];
+    let on = Input::NoteOn {
+        sample: 0,
+        channel: 1,
+        pitch: 60,
+        note_id: 12,
+        velocity: 0.75,
+    };
+    let off = Input::NoteOff {
+        sample: 0,
+        channel: 1,
+        pitch: 60,
+        note_id: 12,
+    };
+    let pedal = |on| Input::Sustain { sample: 0, on };
+    voice
+        .process(&[on, pedal(true), off, on], &mut left, &mut right)
+        .unwrap();
+    assert!(left.iter().any(|v| v.abs() > 0.001));
+    voice
+        .process(
+            &[
+                Input::Wheel {
+                    sample: 0,
+                    value: 1.,
+                },
+                off,
+                pedal(false),
+            ],
+            &mut left,
+            &mut right,
+        )
+        .unwrap();
+    voice.process(&[], &mut left, &mut right).unwrap();
+    assert!(voice.is_idle());
+    voice.process(&[on], &mut left, &mut right).unwrap();
+    voice.panic();
+    voice.process(&[], &mut left, &mut right).unwrap();
+    assert!(left.iter().chain(&right).all(|x| *x == 0.));
+    Ok(())
+}

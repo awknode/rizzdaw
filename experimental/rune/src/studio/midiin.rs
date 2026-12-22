@@ -43,6 +43,10 @@ pub struct State {
 
 fn instrument(s: &Studio) -> Option<rizz_core::TrackId> {
     let t = s.song.doc().tracks().get(s.track)?;
+    #[cfg(feature = "manifold-experimental")]
+    if crate::typing::native_candidate(t) {
+        return Some(t.id());
+    }
     (t.native_instrument()?.enabled && live_midi(t) && !rizz_engine::freeze::is_frozen(t))
         .then_some(t.id())
 }
@@ -75,11 +79,11 @@ fn disarm(s: &mut Studio) {
 pub(crate) fn toggle_monitor(s: &mut Studio) {
     if s.midiin.monitor {
         disarm(s);
-        s.notice = "Forge monitor off".into();
+        s.notice = "Instrument monitor off".into();
         return;
     }
     let Some(track) = instrument(s) else {
-        s.notice = "Select an enabled Forge instrument track to monitor MIDI".into();
+        s.notice = "Select an enabled instrument track to monitor MIDI".into();
         return;
     };
     if s.midiin
@@ -98,6 +102,15 @@ pub(crate) fn toggle_monitor(s: &mut Studio) {
     s.midiin.monitor_track = Some(track);
     s.midiin.monitor_generation = s.midiin.input.generation();
     s.midiin.monitor = true;
+    #[cfg(feature = "manifold-experimental")]
+    if s.song
+        .doc()
+        .track(track)
+        .is_some_and(|t| crate::typing::native_candidate(t))
+    {
+        s.notice = "Manifold · dry preview · bend ±2 and sustain · no wheel or pressure".into();
+        return;
+    }
     s.notice = "Forge monitor · track FX and mix · expression is live only".into();
 }
 

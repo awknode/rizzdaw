@@ -15,31 +15,76 @@ pub use rizz_engine::forge_studio::{Event as Input, StudioInstrument as Voice};
 pub(super) const BLOCK: usize = rizz_engine::forge_studio::MAX_FRAMES;
 const EVENTS: usize = 128;
 type Target = (TrackId, DeviceId);
+#[cfg(not(feature = "manifold-experimental"))]
+type Player = Voice;
+#[cfg(feature = "manifold-experimental")]
+use super::manifold::voice::Audition;
+#[cfg(feature = "manifold-experimental")]
+enum Player {
+    Forge(Voice),
+    Dry(Box<Audition>),
+}
+#[cfg(feature = "manifold-experimental")]
+impl From<Voice> for Player {
+    fn from(v: Voice) -> Self {
+        Self::Forge(v)
+    }
+}
+#[cfg(feature = "manifold-experimental")]
+impl Player {
+    fn panic(&mut self) {
+        match self {
+            Self::Forge(v) => v.panic(),
+            Self::Dry(v) => v.panic(),
+        }
+    }
+    fn is_idle(&self) -> bool {
+        match self {
+            Self::Forge(v) => v.is_idle(),
+            Self::Dry(v) => v.is_idle(),
+        }
+    }
+    fn process_following(
+        &mut self,
+        events: &[Input],
+        positions: &[i64],
+        stopped_at: i64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<(), ()> {
+        match self {
+            Self::Forge(v) => v
+                .process_following(events, positions, stopped_at, left, right)
+                .map_err(|_| ()),
+            Self::Dry(v) => v.process(events, left, right),
+        }
+    }
+}
 enum Message {
-    Install(Voice, Option<Target>),
+    Install(Player, Option<Target>),
     Event(Input),
 }
 
 pub(super) struct Control {
     tx: Producer<(u64, Message)>,
-    returned: Consumer<Voice>,
+    returned: Consumer<Player>,
     cancel: Arc<AtomicU64>,
     installed: bool,
 }
 
 pub(super) struct Output {
     rx: Consumer<(u64, Message)>,
-    retired: Producer<Voice>,
+    retired: Producer<Player>,
     cancel: Arc<AtomicU64>,
     epoch: u64,
-    voice: Option<Voice>,
+    voice: Option<Player>,
     target: Option<Target>,
     tail: usize,
     #[cfg(test)]
     pub(super) trial_return_frames: Option<usize>,
     #[cfg(test)]
     pub(super) trial_cue_idle: Option<bool>,
-    pending_return: Option<Voice>,
+    pending_return: Option<Player>,
     inputs: Vec<Input>,
     left: Vec<f32>,
     right: Vec<f32>,
@@ -96,7 +141,7 @@ impl Control {
         self.publish(instrument, Some((track, slot)))
     }
 
-    fn publish(&mut self, instrument: Voice, target: Option<Target>) -> Result<()> {
+    fn publish(&mut self, instrument: impl Into<Player>, target: Option<Target>) -> Result<()> {
         self.silence();
         self.installed = false;
         while self.returned.pop().is_ok() {}
@@ -106,7 +151,7 @@ impl Control {
             self.tx.slots() == EVENTS
                 && self
                     .tx
-                    .push((epoch, Message::Install(instrument, target)))
+                    .push((epoch, Message::Install(instrument.into(), target)))
                     .is_ok(),
             "Finish the current keyboard block first"
         );
@@ -360,6 +405,28 @@ impl super::DocumentController {
         self.audio
             .monitor
             .install_track(instrument, track.id(), slot.id)
+    }
+
+    /// An explicit pre-mix audition. Only printed sources follow the track mixer.
+    #[cfg(feature = "manifold-experimental")]
+    pub fn install_manifold_preview(
+        &mut self,
+        voice: Box<Audition>,
+        track: &Arc<rizz_core::Track>,
+    ) -> Result<()> {
+        use super::manifold::{Source, inspect};
+        self.audio.ensure_ready()?;
+        ensure!(
+            voice.rate == self.render_rate()
+                && self
+                    .project()
+                    .track(track.id())
+                    .is_some_and(|current| Arc::ptr_eq(current, track))
+                && matches!(inspect(self.project(),track.id(),true)?, Source::Native(state) if state.instance()==voice.owner)
+                && !rizz_engine::freeze::is_frozen(track),
+            "Manifold source changed · play again"
+        );
+        self.audio.monitor.publish(Player::Dry(voice), None)
     }
 
     /// Accept a worker-prepared voice only on the device it was prepared for.
@@ -618,7 +685,7 @@ mod tests {
         // Force the consumer-side full-ring branch after publication. The
         // producer normally drains these credits before each replacement.
         for _ in 0..2 {
-            assert!(audio.retired.push(voice()?).is_ok());
+            assert!(audio.retired.push(voice()?.into()).is_ok());
         }
         assert_eq!(peak(&mut audio), 0.);
         assert!(audio.pending_return.is_some());

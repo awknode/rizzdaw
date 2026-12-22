@@ -14,12 +14,21 @@ use std::{
 
 const KEYS: &[u8] = b"awsedftgyhujk";
 
+#[cfg(feature = "manifold-experimental")]
+use rizzdaw_rune::controller::manifold::{Source, inspect, voice::Audition};
+
+enum Ready {
+    Forge(Voice),
+    #[cfg(feature = "manifold-experimental")]
+    Native(Box<Audition>),
+}
+
 #[derive(Default)]
 pub struct State {
     target: Option<Target>,
     held: u16,
     // Only one preparation in flight, even while browsing rapidly.
-    preparing: Option<mpsc::Receiver<Result<Voice, String>>>,
+    preparing: Option<mpsc::Receiver<Result<Ready, String>>>,
     discarded: bool,
     ready: bool,
     suspended: bool,
@@ -78,8 +87,22 @@ fn selected(s: &Studio) -> Option<&Arc<Track>> {
         return None;
     }
     let track = s.song.doc().tracks().get(s.track)?;
+    #[cfg(feature = "manifold-experimental")]
+    if native_candidate(track) {
+        return Some(track);
+    }
     let slot = track.native_instrument()?;
     (slot.enabled && live_midi(track) && !rizz_engine::freeze::is_frozen(track)).then_some(track)
+}
+
+#[cfg(feature = "manifold-experimental")]
+pub(crate) fn native_candidate(track: &Track) -> bool {
+    track.native_instrument().is_none()
+        && !rizz_engine::freeze::is_frozen(track)
+        && track
+            .passthrough()
+            .as_json()
+            .is_some_and(|json| json.contains("\"org.rizzdaw.experimental.manifold\""))
 }
 
 fn matches(s: &Studio) -> bool {
@@ -147,11 +170,25 @@ fn prepare(s: &mut Studio, tx: &mut Tx) {
     }
     s.typing.discarded = false;
     let (send, receive) = mpsc::sync_channel(1);
+    #[cfg(feature = "manifold-experimental")]
+    let doc = s.song.doc().clone();
     let worker = std::thread::Builder::new()
-        .name("forge-monitor".into())
+        .name("instrument-monitor".into())
         .spawn(move || {
+            #[cfg(feature = "manifold-experimental")]
+            if native_candidate(&track) {
+                let result = match inspect(&doc, track.id(), true) {
+                    Ok(Source::Native(state)) => Audition::prepare(&state, rate)
+                        .map(Ready::Native)
+                        .map_err(|e| e.to_string()),
+                    _ => Err("Manifold unavailable · source preserved".into()),
+                };
+                let _ = send.send(result);
+                return;
+            }
             let result =
                 Voice::prepare_following(&track, rate, rizz_engine::forge_studio::MAX_FRAMES, bpm)
+                    .map(Ready::Forge)
                     .map_err(|_| "Unable to prepare Forge monitor".to_owned());
             let _ = send.send(result);
         });
@@ -211,7 +248,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                 tx.wake_after(Duration::from_millis(8));
                 return cancelled;
             }
-            Err(_) => Err("Forge keyboard preparation stopped".into()),
+            Err(_) => Err("Keyboard preparation stopped".into()),
             Ok(result) => result,
         };
         s.typing.preparing = None;
@@ -219,10 +256,16 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             s.typing.target = None;
         } else if let Some(target) = &s.typing.target {
             match result.and_then(|voice| {
-                s.song
-                    .ctl
-                    .install_track_monitor(voice, target.rate, &target.track)
-                    .map_err(|e| e.to_string())
+                match voice {
+                    Ready::Forge(v) => {
+                        s.song
+                            .ctl
+                            .install_track_monitor(v, target.rate, &target.track)
+                    }
+                    #[cfg(feature = "manifold-experimental")]
+                    Ready::Native(v) => s.song.ctl.install_manifold_preview(v, &target.track),
+                }
+                .map_err(|e| e.to_string())
             }) {
                 Ok(()) => {
                     s.typing.ready = true;
@@ -313,6 +356,14 @@ pub fn status(s: &Studio) -> Option<String> {
         .filter(|(i, _)| s.typing.held & (1 << i) != 0)
         .map(|(_, k)| char::from(k.to_ascii_uppercase()))
         .collect::<String>();
+    #[cfg(feature = "manifold-experimental")]
+    if selected(s).is_some_and(|t| native_candidate(t)) {
+        return Some(if notes.is_empty() {
+            "Manifold · dry preview · A W S E D F T G Y H U J K   /   C4–C5".into()
+        } else {
+            format!("Manifold · dry preview · held {notes}   /   Stop releases all")
+        });
+    }
     Some(if notes.is_empty() {
         "Forge · A W S E D F T G Y H U J K   /   C4–C5".into()
     } else {

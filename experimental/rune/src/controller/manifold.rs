@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub mod print;
 pub mod score;
+pub mod voice;
 
 const KEY: &str = "org.rizzdaw.experimental.manifold";
 const MAX_BYTES: usize = 512 * 1024;
