@@ -1782,3 +1782,59 @@ canonical physical→wire variation values. Two reproducible minimal rejected
 recipes are included: unknown example preset lookup and unsupported
 `forge:matrix.1.depth` automation. Both `plan` and `apply` exited64 before
 writing output, and the good take SHA-256 remained unchanged.
+
+## FW103–110 concise musician playthrough qualification
+
+`cargo run --locked --release --example fw103_110_musician_playthrough` reads the
+committed playthrough recipes/evidence and prints exact section timing, keyboard
+register, playable excerpts, controls, relocation/identity results and short
+user-facing replay commands. It is an evidence/instruction example only: no
+extra model, package, Studio/Rune or production integration.
+
+The existing 120 BPM/960 PPQ CLI sketch is mapped as bars1–4 (ticks0–15360,
+0–8s) A statement, bars5–7 (15360–26880, 8–14s) variation or sparse chorus
+answer, bar8 (26880–30720, 14–16s) deliberate release-tail silence, and bar9
+(30720–34560, 16–18s) export post-roll. Keyboard register is Bass keys28–41
+(E1–F2), Chords keys53–73 (F3–C#5) and Lead keys67–79 (G4–G5). The committed
+low-end fallback `fw107-sparse-chorus-answer-low-end-plus12-recipe.json` is an
+exact +12-semitone Bass transpose to keys40–53 (E2–F3) for keyboards that do
+not reach the original low notes.
+
+Measurable best-playable excerpts, using isolated real CLI stem renders, are:
+Bass bar7 (keys33–40, mono, headroom0.9586363434791565), Chords bar7 (one
+three-note chord, keys57/61/69, headroom0.9738799221813679), and Lead bars5–6
+(keys69–78, mono, headroom0.9650679342448711). Headroom is numeric peak margin,
+not a subjective-playability proof.
+
+`fw105-touch-exercise-recipe.json` keeps the Lead patch fixed and uses the same
+pitch sequence keys69/72/76/74 at bar offsets0/960/1920/2880 ticks. It compares
+short/soft velocity64/duration192, short/loud velocity104/duration192,
+long/soft velocity64/duration576 and long/loud velocity104/duration576. Numeric
+render ratios were 1.7359084815978076 RMS and 1.784878475369466 peak for the
+velocity contrast at fixed short length, and 1.208350790312591 RMS /
+1.1022026974524408 peak for the length contrast at fixed soft velocity.
+
+`fw107-sparse-chorus-answer-recipe.json` keeps bars1–4 exact and constructs the
+bars5–7 chorus answer only by thinning/reusing notes already present in the
+FW95 variation clips. The resulting arrangement has Bass37/Chords24/Lead20
+notes (81 total versus106 in the variation), renders 18s at 48kHz with
+peak0.08271889388561249, keeps bar8 tail activity and ends at exact zero for
+the final500ms. A relocation check copied the project plus relative backing
+WAVs, temporarily hid the original input folder, and validate/inspect/render
+all exited0; the relocated render was bit-identical. Serialized absolute media
+references still point at the original input folder as metadata, while
+relative filenames resolve coherently.
+
+The recovered variation replay uses no factory lookup: no `preset` key is
+present in the three project patches; exact patch set/route counts and the
+Chords cutoff automation lane survive relocation. No playback, patch,
+automation or render identity loss was measured. Identified representation
+loss is limited to absent expressive example names for the intentionally
+unlabeled patches plus stale serialized absolute media input paths. The quick
+fallback edit reuses existing `fw97-embedded-dark-recipe.json`;
+`fw103-quick-edit-reversal-recipe.json` then restores exact bass wire values,
+and the recovered project bytes are bit-identical to the pre-edit project.
+
+Machine-readable command exits, hashes, measurements and limitations are in
+`song-sketch/fw103-110-evidence.json`. Rendered WAVs and `.rizz` projects are
+temporary local artifacts and intentionally uncommitted.

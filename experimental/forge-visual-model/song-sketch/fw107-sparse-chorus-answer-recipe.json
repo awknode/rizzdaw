@@ -1,0 +1,509 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "notes",
+      "track": "Bass",
+      "notes": [
+        {
+          "start": 0,
+          "duration": 432,
+          "key": 33,
+          "velocity": 96
+        },
+        {
+          "start": 480,
+          "duration": 192,
+          "key": 33,
+          "velocity": 74
+        },
+        {
+          "start": 720,
+          "duration": 192,
+          "key": 36,
+          "velocity": 88
+        },
+        {
+          "start": 960,
+          "duration": 432,
+          "key": 31,
+          "velocity": 92
+        },
+        {
+          "start": 1440,
+          "duration": 432,
+          "key": 33,
+          "velocity": 82
+        },
+        {
+          "start": 1920,
+          "duration": 672,
+          "key": 33,
+          "velocity": 98
+        },
+        {
+          "start": 2880,
+          "duration": 432,
+          "key": 38,
+          "velocity": 86
+        },
+        {
+          "start": 3360,
+          "duration": 432,
+          "key": 36,
+          "velocity": 78
+        },
+        {
+          "start": 3840,
+          "duration": 432,
+          "key": 29,
+          "velocity": 96
+        },
+        {
+          "start": 4320,
+          "duration": 192,
+          "key": 29,
+          "velocity": 72
+        },
+        {
+          "start": 4560,
+          "duration": 192,
+          "key": 31,
+          "velocity": 84
+        },
+        {
+          "start": 4800,
+          "duration": 432,
+          "key": 33,
+          "velocity": 92
+        },
+        {
+          "start": 5280,
+          "duration": 432,
+          "key": 36,
+          "velocity": 84
+        },
+        {
+          "start": 5760,
+          "duration": 672,
+          "key": 28,
+          "velocity": 99
+        },
+        {
+          "start": 6720,
+          "duration": 432,
+          "key": 31,
+          "velocity": 88
+        },
+        {
+          "start": 7200,
+          "duration": 432,
+          "key": 33,
+          "velocity": 80
+        },
+        {
+          "start": 7680,
+          "duration": 432,
+          "key": 33,
+          "velocity": 95
+        },
+        {
+          "start": 8160,
+          "duration": 192,
+          "key": 33,
+          "velocity": 73
+        },
+        {
+          "start": 8400,
+          "duration": 192,
+          "key": 36,
+          "velocity": 86
+        },
+        {
+          "start": 8640,
+          "duration": 432,
+          "key": 31,
+          "velocity": 91
+        },
+        {
+          "start": 9120,
+          "duration": 432,
+          "key": 33,
+          "velocity": 83
+        },
+        {
+          "start": 9600,
+          "duration": 672,
+          "key": 33,
+          "velocity": 98
+        },
+        {
+          "start": 10560,
+          "duration": 432,
+          "key": 38,
+          "velocity": 88
+        },
+        {
+          "start": 11040,
+          "duration": 432,
+          "key": 41,
+          "velocity": 78
+        },
+        {
+          "start": 11520,
+          "duration": 432,
+          "key": 31,
+          "velocity": 98
+        },
+        {
+          "start": 12000,
+          "duration": 192,
+          "key": 31,
+          "velocity": 74
+        },
+        {
+          "start": 12240,
+          "duration": 192,
+          "key": 33,
+          "velocity": 86
+        },
+        {
+          "start": 12480,
+          "duration": 432,
+          "key": 36,
+          "velocity": 94
+        },
+        {
+          "start": 12960,
+          "duration": 432,
+          "key": 38,
+          "velocity": 84
+        },
+        {
+          "start": 13440,
+          "duration": 672,
+          "key": 33,
+          "velocity": 100
+        },
+        {
+          "start": 14400,
+          "duration": 864,
+          "key": 31,
+          "velocity": 82
+        },
+        {
+          "start": 15360,
+          "duration": 432,
+          "key": 35,
+          "velocity": 93
+        },
+        {
+          "start": 17280,
+          "duration": 672,
+          "key": 35,
+          "velocity": 95
+        },
+        {
+          "start": 19200,
+          "duration": 432,
+          "key": 31,
+          "velocity": 93
+        },
+        {
+          "start": 21120,
+          "duration": 672,
+          "key": 30,
+          "velocity": 96
+        },
+        {
+          "start": 23040,
+          "duration": 432,
+          "key": 35,
+          "velocity": 92
+        },
+        {
+          "start": 24960,
+          "duration": 672,
+          "key": 35,
+          "velocity": 95
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Chords",
+      "notes": [
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 57,
+          "velocity": 58
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 60,
+          "velocity": 63
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 64,
+          "velocity": 67
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 67,
+          "velocity": 61
+        },
+        {
+          "start": 0,
+          "duration": 3744,
+          "key": 71,
+          "velocity": 56
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 53,
+          "velocity": 58
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 57,
+          "velocity": 63
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 60,
+          "velocity": 67
+        },
+        {
+          "start": 3840,
+          "duration": 3744,
+          "key": 64,
+          "velocity": 61
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 55,
+          "velocity": 58
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 59,
+          "velocity": 63
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 62,
+          "velocity": 67
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 64,
+          "velocity": 61
+        },
+        {
+          "start": 7680,
+          "duration": 3744,
+          "key": 67,
+          "velocity": 56
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 55,
+          "velocity": 58
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 59,
+          "velocity": 63
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 62,
+          "velocity": 67
+        },
+        {
+          "start": 11520,
+          "duration": 3744,
+          "key": 69,
+          "velocity": 61
+        },
+        {
+          "start": 15360,
+          "duration": 3744,
+          "key": 59,
+          "velocity": 55
+        },
+        {
+          "start": 15360,
+          "duration": 3744,
+          "key": 69,
+          "velocity": 58
+        },
+        {
+          "start": 15360,
+          "duration": 3744,
+          "key": 73,
+          "velocity": 53
+        },
+        {
+          "start": 23040,
+          "duration": 3744,
+          "key": 57,
+          "velocity": 55
+        },
+        {
+          "start": 23040,
+          "duration": 3744,
+          "key": 61,
+          "velocity": 60
+        },
+        {
+          "start": 23040,
+          "duration": 3744,
+          "key": 69,
+          "velocity": 53
+        }
+      ]
+    },
+    {
+      "op": "notes",
+      "track": "Lead",
+      "notes": [
+        {
+          "start": 960,
+          "duration": 307,
+          "key": 69,
+          "velocity": 92
+        },
+        {
+          "start": 1440,
+          "duration": 307,
+          "key": 72,
+          "velocity": 76
+        },
+        {
+          "start": 2400,
+          "duration": 307,
+          "key": 76,
+          "velocity": 104
+        },
+        {
+          "start": 2880,
+          "duration": 576,
+          "key": 74,
+          "velocity": 84
+        },
+        {
+          "start": 4800,
+          "duration": 307,
+          "key": 67,
+          "velocity": 90
+        },
+        {
+          "start": 5280,
+          "duration": 307,
+          "key": 71,
+          "velocity": 76
+        },
+        {
+          "start": 6240,
+          "duration": 307,
+          "key": 74,
+          "velocity": 103
+        },
+        {
+          "start": 6720,
+          "duration": 576,
+          "key": 72,
+          "velocity": 83
+        },
+        {
+          "start": 8640,
+          "duration": 307,
+          "key": 69,
+          "velocity": 91
+        },
+        {
+          "start": 9120,
+          "duration": 307,
+          "key": 72,
+          "velocity": 78
+        },
+        {
+          "start": 10080,
+          "duration": 307,
+          "key": 77,
+          "velocity": 105
+        },
+        {
+          "start": 10560,
+          "duration": 576,
+          "key": 76,
+          "velocity": 85
+        },
+        {
+          "start": 12480,
+          "duration": 307,
+          "key": 67,
+          "velocity": 94
+        },
+        {
+          "start": 12960,
+          "duration": 307,
+          "key": 71,
+          "velocity": 79
+        },
+        {
+          "start": 13920,
+          "duration": 307,
+          "key": 74,
+          "velocity": 106
+        },
+        {
+          "start": 14400,
+          "duration": 720,
+          "key": 72,
+          "velocity": 86
+        },
+        {
+          "start": 24000,
+          "duration": 307,
+          "key": 71,
+          "velocity": 96
+        },
+        {
+          "start": 24480,
+          "duration": 307,
+          "key": 74,
+          "velocity": 83
+        },
+        {
+          "start": 25440,
+          "duration": 307,
+          "key": 79,
+          "velocity": 102
+        },
+        {
+          "start": 25920,
+          "duration": 576,
+          "key": 78,
+          "velocity": 90
+        }
+      ]
+    }
+  ]
+}

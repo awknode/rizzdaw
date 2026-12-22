@@ -7047,3 +7047,140 @@ fn fw97_102_automation_provenance_export_and_refusal_evidence_is_exact() {
     );
     assert_eq!(evidence["studioReplay"]["studioSourceEditsRequired"], 0);
 }
+
+#[test]
+fn fw103_104_playthrough_sections_registers_and_excerpts_are_exact() {
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw103-110-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["sectionMap"],
+        serde_json::json!([
+            {"name":"A statement","bars":"1-4","ticks":[0,15360],"seconds":[0.0,8.0]},
+            {"name":"variation / sparse chorus answer","bars":"5-7","ticks":[15360,26880],"seconds":[8.0,14.0]},
+            {"name":"deliberate silence / release tail","bars":"8","ticks":[26880,30720],"seconds":[14.0,16.0]},
+            {"name":"export post-roll","bars":"9","ticks":[30720,34560],"seconds":[16.0,18.0]}
+        ])
+    );
+    assert_eq!(
+        evidence["keyboardRegister"]["Bass"]["keys"],
+        serde_json::json!([28, 41])
+    );
+    assert_eq!(
+        evidence["keyboardRegister"]["Chords"]["keys"],
+        serde_json::json!([53, 73])
+    );
+    assert_eq!(
+        evidence["keyboardRegister"]["Lead"]["keys"],
+        serde_json::json!([67, 79])
+    );
+    assert_eq!(
+        evidence["keyboardRegister"]["transposedLowEndOption"]["keys"],
+        serde_json::json!([40, 53])
+    );
+    let best = &evidence["bestPlayableExcerpts"];
+    assert_eq!(best["Bass"]["excerpt"], "bar7");
+    assert_eq!(best["Bass"]["keys"], serde_json::json!([33, 40]));
+    assert_eq!(best["Bass"]["maxSimultaneousNotes"], 1);
+    assert_eq!(best["Bass"]["headroom"], 0.9586363434791565);
+    assert_eq!(best["Chords"]["excerpt"], "bar7");
+    assert_eq!(best["Chords"]["maxSimultaneousNotes"], 3);
+    assert_eq!(best["Chords"]["headroom"], 0.9738799221813679);
+    assert_eq!(best["Lead"]["excerpt"], "bars5-6");
+    assert_eq!(best["Lead"]["keys"], serde_json::json!([69, 78]));
+    assert_eq!(best["Lead"]["headroom"], 0.9650679342448711);
+}
+
+#[test]
+fn fw105_110_touch_chorus_relocation_identity_and_reversal_are_exact() {
+    let touch: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw105-touch-exercise-recipe.json"
+    ))
+    .unwrap();
+    let lead = touch["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["track"] == "Lead")
+        .unwrap()["notes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(lead.len(), 28);
+    assert!(
+        lead.iter()
+            .all(|note| [69, 72, 76, 74].contains(&note["key"].as_u64().unwrap()))
+    );
+    assert!(
+        lead.iter()
+            .take(8)
+            .all(|note| note["velocity"] == 64 && note["duration"] == 192)
+    );
+    assert!(
+        lead.iter()
+            .skip(8)
+            .take(8)
+            .all(|note| note["velocity"] == 104 && note["duration"] == 192)
+    );
+    assert!(
+        lead.iter()
+            .skip(16)
+            .take(8)
+            .all(|note| note["velocity"] == 64 && note["duration"] == 576)
+    );
+
+    let chorus: serde_json::Value = serde_json::from_str(include_str!(
+        "../song-sketch/fw107-sparse-chorus-answer-recipe.json"
+    ))
+    .unwrap();
+    let counts: std::collections::BTreeMap<_, _> = chorus["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| {
+            (
+                action["track"].as_str().unwrap().to_owned(),
+                action["notes"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        std::collections::BTreeMap::from([
+            ("Bass".to_owned(), 37),
+            ("Chords".to_owned(), 24),
+            ("Lead".to_owned(), 20),
+        ])
+    );
+
+    let evidence: serde_json::Value =
+        serde_json::from_str(include_str!("../song-sketch/fw103-110-evidence.json")).unwrap();
+    assert_eq!(
+        evidence["touchExercise"]["measuredRatios"]["velocityShortLoudOverSoftRms"],
+        1.7359084815978076
+    );
+    assert_eq!(
+        evidence["touchExercise"]["measuredRatios"]["lengthSoftLongOverShortRms"],
+        1.208350790312591
+    );
+    assert_eq!(evidence["sparseChorusAnswer"]["totalNotes"], 81);
+    assert_eq!(
+        evidence["sparseChorusAnswer"]["render"]["final500msPeak"],
+        0.0
+    );
+    assert_eq!(
+        evidence["relocation"]["renderedWavSha256"],
+        evidence["sparseChorusAnswer"]["render"]["sha256"]
+    );
+    assert_eq!(evidence["relocation"]["bitIdenticalToOriginalRender"], true);
+    assert_eq!(
+        evidence["recoveredVariationIdentity"]["factoryLookupUsed"],
+        false
+    );
+    assert_eq!(
+        evidence["quickEditReversal"]["byteIdenticalRecovered"],
+        true
+    );
+    assert_eq!(
+        evidence["quickEditReversal"]["beforeSha256"],
+        evidence["quickEditReversal"]["afterSha256"]
+    );
+}

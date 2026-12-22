@@ -1,0 +1,453 @@
+{
+  "schema": 1,
+  "evidence": "fw103-110-musician-playthrough",
+  "baseCommit": "3589f1dd01966b07d416ade56270cc3977a6166e",
+  "sourceEvidence": "fw93-102-evidence.json",
+  "tempoBpm": 120.0,
+  "ppq": 960,
+  "ticksPerBar": 3840,
+  "secondsPerBar": 2.0,
+  "sectionMap": [
+    {
+      "name": "A statement",
+      "bars": "1-4",
+      "ticks": [
+        0,
+        15360
+      ],
+      "seconds": [
+        0.0,
+        8.0
+      ]
+    },
+    {
+      "name": "variation / sparse chorus answer",
+      "bars": "5-7",
+      "ticks": [
+        15360,
+        26880
+      ],
+      "seconds": [
+        8.0,
+        14.0
+      ]
+    },
+    {
+      "name": "deliberate silence / release tail",
+      "bars": "8",
+      "ticks": [
+        26880,
+        30720
+      ],
+      "seconds": [
+        14.0,
+        16.0
+      ]
+    },
+    {
+      "name": "export post-roll",
+      "bars": "9",
+      "ticks": [
+        30720,
+        34560
+      ],
+      "seconds": [
+        16.0,
+        18.0
+      ]
+    }
+  ],
+  "keyboardRegister": {
+    "Bass": {
+      "keys": [
+        28,
+        41
+      ],
+      "names": [
+        "E1",
+        "F2"
+      ],
+      "spanSemitones": 13
+    },
+    "Chords": {
+      "keys": [
+        53,
+        73
+      ],
+      "names": [
+        "F3",
+        "C#5"
+      ],
+      "spanSemitones": 20
+    },
+    "Lead": {
+      "keys": [
+        67,
+        79
+      ],
+      "names": [
+        "G4",
+        "G5"
+      ],
+      "spanSemitones": 12
+    },
+    "transposedLowEndOption": {
+      "keys": [
+        40,
+        53
+      ],
+      "names": [
+        "E2",
+        "F3"
+      ],
+      "spanSemitones": 13,
+      "transposeSemitones": 12
+    }
+  },
+  "recipes": {
+    "fw103-quick-edit-reversal-recipe.json": {
+      "path": "song-sketch/fw103-quick-edit-reversal-recipe.json",
+      "sha256": "a6eb173f8146f14d2adb0201eaffbd0ca947c75cefff8d9d8b8cfade48564c61"
+    },
+    "fw103-solo-bass-recipe.json": {
+      "path": "song-sketch/fw103-solo-bass-recipe.json",
+      "sha256": "857a9433a05b7668c63da8c1651c25db3c1ec1e73cf76c4741d7b118087ea1d9"
+    },
+    "fw103-solo-chords-recipe.json": {
+      "path": "song-sketch/fw103-solo-chords-recipe.json",
+      "sha256": "19f9b5280757d68ff51bdd55dba107d29691a8335efa380643e317b152833f53"
+    },
+    "fw103-solo-lead-recipe.json": {
+      "path": "song-sketch/fw103-solo-lead-recipe.json",
+      "sha256": "e47518475e2969976d937b9bf6c77e9b76e4f223fbe73b551e1902a49b283d68"
+    },
+    "fw105-touch-exercise-recipe.json": {
+      "path": "song-sketch/fw105-touch-exercise-recipe.json",
+      "sha256": "ffb2b45d4506a390d78188715490424cce12dad6b7a36d9c30b508fde21d710d"
+    },
+    "fw107-sparse-chorus-answer-low-end-plus12-recipe.json": {
+      "path": "song-sketch/fw107-sparse-chorus-answer-low-end-plus12-recipe.json",
+      "sha256": "33d068b9a77a43236cc9a09b0d3e87e3988a766ab53476973adc702b6f206d10"
+    },
+    "fw107-sparse-chorus-answer-recipe.json": {
+      "path": "song-sketch/fw107-sparse-chorus-answer-recipe.json",
+      "sha256": "0acd0a668659df43f52c8fe415ec2bafe8241cf9d3d483fbbc8092ebc0855518"
+    }
+  },
+  "bestPlayableExcerpts": {
+    "Bass": {
+      "excerpt": "bar7",
+      "ticks": [
+        23040,
+        26880
+      ],
+      "seconds": [
+        12.0,
+        14.0
+      ],
+      "keys": [
+        33,
+        40
+      ],
+      "spanSemitones": 7,
+      "maxSimultaneousNotes": 1,
+      "stemPeak": 0.041363656520843506,
+      "headroom": 0.9586363434791565,
+      "rms": 0.021311288463299348,
+      "reason": "mono line, narrowest non-empty register and best measured bass headroom"
+    },
+    "Chords": {
+      "excerpt": "bar7",
+      "ticks": [
+        23040,
+        26880
+      ],
+      "seconds": [
+        12.0,
+        14.0
+      ],
+      "keys": [
+        57,
+        69
+      ],
+      "spanSemitones": 12,
+      "maxSimultaneousNotes": 3,
+      "widestSingleChordSemitones": 12,
+      "stemPeak": 0.026120077818632126,
+      "headroom": 0.9738799221813679,
+      "rms": 0.006097429367787529,
+      "reason": "one sparse three-note chord and best measured non-tail chord headroom"
+    },
+    "Lead": {
+      "excerpt": "bars5-6",
+      "ticks": [
+        15360,
+        23040
+      ],
+      "seconds": [
+        8.0,
+        12.0
+      ],
+      "keys": [
+        69,
+        78
+      ],
+      "spanSemitones": 9,
+      "maxSimultaneousNotes": 1,
+      "stemPeak": 0.03493206575512886,
+      "headroom": 0.9650679342448711,
+      "rms": 0.005953317244576735,
+      "reason": "complete two-note-octave-span answer phrase, mono and compact"
+    }
+  },
+  "stemMeasurement": {
+    "method": "apply one committed solo recipe at a time to Sketch-v3, render 8 bars at 48kHz with --block 512, measure interleaved float WAV numerically; WAVs are temporary and uncommitted",
+    "commandsExit": {
+      "apply": 0,
+      "render": 0
+    },
+    "wavSha256": {
+      "Bass": "cd000e3ea44b9369f1c4afe0c8c46f86f9286c56babb795394e8ba32c238bacc",
+      "Chords": "4a74c0c2da91b354b7ddf684781e9f1f111fb7f7e35ec0b06ddb47ca84a362d1",
+      "Lead": "d1f60bd59991babe0567bb76659673bfae1eb4c508d536272e07400b8671d808"
+    }
+  },
+  "touchExercise": {
+    "recipe": "song-sketch/fw105-touch-exercise-recipe.json",
+    "recipeSha256": "ffb2b45d4506a390d78188715490424cce12dad6b7a36d9c30b508fde21d710d",
+    "fixedSound": "Lead / Glass Velocity Keys self-contained patch; no patch change inside exercise",
+    "samePitchSequence": [
+      69,
+      72,
+      76,
+      74
+    ],
+    "startsWithinEachBarTicks": [
+      0,
+      960,
+      1920,
+      2880
+    ],
+    "sections": {
+      "shortSoftBars1-2": {
+        "velocity": 64,
+        "durationTicks": 192,
+        "peak": 0.017868036404252052,
+        "rms": 0.003583173267387441,
+        "headroom": 0.982131963595748
+      },
+      "shortLoudBars3-4": {
+        "velocity": 104,
+        "durationTicks": 192,
+        "peak": 0.03189227357506752,
+        "rms": 0.006220060865892388,
+        "headroom": 0.9681077264249325
+      },
+      "longSoftBars5-6": {
+        "velocity": 64,
+        "durationTicks": 576,
+        "peak": 0.019694197922945023,
+        "rms": 0.004329730249474563,
+        "headroom": 0.980305802077055
+      },
+      "longLoudBar7": {
+        "velocity": 104,
+        "durationTicks": 576,
+        "peak": 0.03516452759504318,
+        "rms": 0.0075024132948972285,
+        "headroom": 0.9648354724049568
+      },
+      "tailBar8": {
+        "peak": 0.00795352179557085,
+        "rms": 0.0004443400979267184,
+        "headroom": 0.9920464782044291
+      }
+    },
+    "measuredRatios": {
+      "velocityShortLoudOverSoftRms": 1.7359084815978076,
+      "velocityShortPeakRatio": 1.784878475369466,
+      "lengthSoftLongOverShortRms": 1.208350790312591,
+      "lengthSoftPeakRatio": 1.1022026974524408
+    },
+    "projectSha256": "4ab91950b4242f90c7f2598a154357a55c28e237e659aaa858061d73bbe2efba",
+    "projectRevision": "2c77b83ffd2217f8b071abf0d8b76aa3c008cdc3acde7f5ac6bb47c402a2ba47",
+    "wavSha256": "c57f6302a5ecbb60d8e2edc7f7207fd22297852b3f4c3dc552ee1d1c9c8cb283",
+    "commandsExit": {
+      "apply": 0,
+      "validate": 0,
+      "render": 0
+    }
+  },
+  "sparseChorusAnswer": {
+    "recipe": "song-sketch/fw107-sparse-chorus-answer-recipe.json",
+    "recipeSha256": "0acd0a668659df43f52c8fe415ec2bafe8241cf9d3d483fbbc8092ebc0855518",
+    "construction": "bars1-4 retained exactly; bars5-7 reuse only notes already present in the FW95 variation clips, thinned to sparse downbeat/answer material; no newly synthesized pitches or factory lookup",
+    "variationNoteCounts": {
+      "Bass": 52,
+      "Lead": 28,
+      "Chords": 26
+    },
+    "chorusNoteCounts": {
+      "Bass": 37,
+      "Chords": 24,
+      "Lead": 20
+    },
+    "totalNotes": 81,
+    "trackStats": {
+      "Bass": {
+        "count": 37,
+        "lowestKey": 28,
+        "highestKey": 41,
+        "lastEnd": 25632,
+        "velocityRange": [
+          72,
+          100
+        ],
+        "durationRange": [
+          192,
+          864
+        ]
+      },
+      "Chords": {
+        "count": 24,
+        "lowestKey": 53,
+        "highestKey": 73,
+        "lastEnd": 26784,
+        "velocityRange": [
+          53,
+          67
+        ],
+        "durationRange": [
+          3744,
+          3744
+        ]
+      },
+      "Lead": {
+        "count": 20,
+        "lowestKey": 67,
+        "highestKey": 79,
+        "lastEnd": 26496,
+        "velocityRange": [
+          76,
+          106
+        ],
+        "durationRange": [
+          307,
+          720
+        ]
+      }
+    },
+    "projectSha256": "3e36f9b07bae27c106148735bf40dd7c2c6f66bd7b88c693121a35bf62b16062",
+    "projectRevision": "f605061706fd0f032e0f357743002b468dd6681c11647318dd85f22f95333ad7",
+    "render": {
+      "frames": 864000,
+      "durationSeconds": 18.0,
+      "sha256": "8b8b59cb6a2fbfc7ea6dfbc178d212eaba6369b3fd32200d983b214da15b2b46",
+      "peak": 0.08271889388561249,
+      "bar8": {
+        "peak": 0.023927481845021248,
+        "rms": 0.004914053536746519
+      },
+      "bar9PostRoll": {
+        "peak": 0.0053985631093382835,
+        "rms": 0.0009182284793512646
+      },
+      "lastAbove1e6Seconds": 17.14975,
+      "final500msPeak": 0.0
+    },
+    "commandsExit": {
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0,
+      "render": 0
+    }
+  },
+  "lowEndFallback": {
+    "recipe": "song-sketch/fw107-sparse-chorus-answer-low-end-plus12-recipe.json",
+    "recipeSha256": "33d068b9a77a43236cc9a09b0d3e87e3988a766ab53476973adc702b6f206d10",
+    "bassKeys": [
+      40,
+      53
+    ],
+    "bassNames": [
+      "E2",
+      "F3"
+    ],
+    "projectSha256": "8fee43c9cb40e8c4d1d0641cf803402bb6bdf6ce6d05b68c1ddbb9094f85a87f",
+    "projectRevision": "b21693457abae21b52f793b5232f087000a0e71891d825b3bedb14aaa6d66e0d",
+    "commandsExit": {
+      "apply": 0,
+      "validate": 0,
+      "inspect": 0
+    }
+  },
+  "relocation": {
+    "method": "copied Chorus-answer.rizz plus its three relative backing WAVs to a new folder, temporarily renamed the original input folder during validate/inspect/render, then restored it",
+    "commandsExit": {
+      "validate": 0,
+      "inspect": 0,
+      "render": 0
+    },
+    "projectSha256": "3e36f9b07bae27c106148735bf40dd7c2c6f66bd7b88c693121a35bf62b16062",
+    "inspectSha256": "3fb1a0b1a7f3d98303e8b2fe1ce8c4358849b31979a1890b854cf51585cff92a",
+    "renderedWavSha256": "8b8b59cb6a2fbfc7ea6dfbc178d212eaba6369b3fd32200d983b214da15b2b46",
+    "bitIdenticalToOriginalRender": true,
+    "originalInputReferences": "serialized media path_absolute values still point at the original folder; path_relative filenames resolved coherently in the relocation"
+  },
+  "recoveredVariationIdentity": {
+    "factoryLookupUsed": false,
+    "presetKeysPresent": {
+      "Bass": false,
+      "Chords": false,
+      "Lead": false
+    },
+    "patchSetCounts": {
+      "Bass": 30,
+      "Chords": 40,
+      "Lead": 26
+    },
+    "patchRouteCounts": {
+      "Bass": 3,
+      "Chords": 4,
+      "Lead": 4
+    },
+    "automationPreserved": {
+      "target": "forge.filter1.cutoff",
+      "points": [
+        {
+          "tick": 0,
+          "value": 650.0
+        },
+        {
+          "tick": 15360,
+          "value": 1400.0
+        },
+        {
+          "tick": 26880,
+          "value": 900.0
+        }
+      ]
+    },
+    "identityLoss": "no playback/patch/automation/render identity loss; representation loss is that the unlabeled projects do not store the expressive example names, and serialized absolute media references remain stale original-input metadata after relocation"
+  },
+  "quickEditReversal": {
+    "editRecipe": "song-sketch/fw97-embedded-dark-recipe.json",
+    "editRecipeSha256": "2789cf4225c7f329405e9e7c9b13b21086c3d443d2e25b64b566952e2c5615d8",
+    "reversalRecipe": "song-sketch/fw103-quick-edit-reversal-recipe.json",
+    "reversalRecipeSha256": "a6eb173f8146f14d2adb0201eaffbd0ca947c75cefff8d9d8b8cfade48564c61",
+    "editedProjectSha256": "7a84202b4f43084349aca59368691116643b2f87d97e4deeec40a46fd431d0e7",
+    "beforeSha256": "058fe8278da512405d746022e85112e55a9278b2e5d738b1de1c21665cfd6303",
+    "afterSha256": "058fe8278da512405d746022e85112e55a9278b2e5d738b1de1c21665cfd6303",
+    "byteIdenticalRecovered": true,
+    "commandsExit": {
+      "editApply": 0,
+      "reversalApply": 0
+    }
+  },
+  "limitations": [
+    "offline numeric evidence only; no acoustic/listening quality claim",
+    "no interactive Studio UI or commercial host execution",
+    "rendered WAVs and .rizz projects are temporary local artifacts and intentionally uncommitted",
+    "headroom is measured per isolated stem and does not by itself prove subjective playability"
+  ]
+}
