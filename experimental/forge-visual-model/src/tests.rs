@@ -6639,3 +6639,37 @@ fn expressive_patch_mono_fold_and_voice_burst_fallbacks_are_bounded() {
     let (_, _, nine) = render(pad, 9);
     assert_eq!((nine.starts, nine.steals), (9, 1));
 }
+
+#[test]
+fn northbound_editable_midi_input_is_exact_canonical_pattern_data() {
+    let value: serde_json::Value = serde_json::from_str(include_str!(
+        "../expressive-patches/northbound-circuit.midi.json"
+    ))
+    .unwrap();
+    assert_eq!(value["title"], "Northbound Circuit");
+    assert_eq!(value["tempoBpm"], 120.0);
+    assert_eq!(value["bars"], 4);
+    assert_eq!(value["ppq"], 960);
+    let tracks = value["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 3);
+    let counts: Vec<usize> = tracks
+        .iter()
+        .map(|track| track["pattern"]["midi"]["notes"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(counts, [31, 16, 18]);
+    for track in tracks {
+        let pattern = &track["pattern"];
+        assert_eq!(pattern["version"], 1);
+        assert_eq!(pattern["instrument"], "synth");
+        assert_eq!(pattern["midi"]["version"], 1);
+        assert_eq!(pattern["midi"]["bars"], 4);
+        assert_eq!(pattern["midi"]["step"], 240);
+        assert_eq!(pattern["midi"]["scale"], "Chromatic");
+        for note in pattern["midi"]["notes"].as_array().unwrap() {
+            assert!(note["start"].as_i64().unwrap() >= 0);
+            assert!(note["duration"].as_i64().unwrap() > 0);
+            assert!((1..=127).contains(&note["velocity"].as_u64().unwrap()));
+            assert!((0..=127).contains(&note["key"].as_u64().unwrap()));
+        }
+    }
+}

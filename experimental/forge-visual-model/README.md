@@ -1658,3 +1658,16 @@ eight-note simultaneous burst starts 8 voices with zero steals; a nine-note
 burst starts 9 with exactly one deterministic stolen start. Outputs remain
 finite with peaks below 0.1 in these bounded reference bursts. No DSP/host or
 listening claim.
+
+## FW83–84 native recipe arrangement playback and editable MIDI inputs
+
+`expressive-patches/northbound-circuit.midi.json` is the exact editable input
+for `Northbound Circuit`: three canonical `org.rizzdaw.pattern` objects with
+tick-based start/duration/key/velocity (31 bass, 16 keys and 18 pad notes).
+`cargo run --locked --release --example fw83_84_native_recipe_arrangement`
+builds temporary in-memory document/track/clip metadata from that file, compiles
+it through the existing native live-MIDI path (`BoundSource::live_midi` →
+editable pattern compilation/placement/lane allocation + canonical recipe patch
+binding) and renders through `ForgeNode`. The committed numeric evidence reports
+exact compiled notes, finite bounded stems and mix. No Studio/main/package edit,
+helper framework, audio asset or listening claim.
