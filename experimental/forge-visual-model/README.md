@@ -1645,3 +1645,16 @@ enabled state, patch bytes, editor patch and target identity for every patch,
 then deletes the temporary file. No new public contract, fixture bundle or
 asset is added; adapters/hosts still own byte-stream framing, insertion,
 persistence and undo.
+
+## FW73–82 fallback evidence
+
+`cargo run --locked --release --example fw73_82_fallbacks` checks mono fold and
+voice-burst behavior numerically through canonical Forge rendering. Mono fold
+`(L+R)*0.5` remains finite and non-silent for all three patches, retaining
+about 99.6%, 99.8% and 97.0% of the mean channel-magnitude reference RMS for
+bass, keys and pad respectively. At the widest/highest voice setting (`Slow
+Horizon Pad`, polyphony 8, osc1 unison 5, osc2 unison 3, velocity 127), an
+eight-note simultaneous burst starts 8 voices with zero steals; a nine-note
+burst starts 9 with exactly one deterministic stolen start. Outputs remain
+finite with peaks below 0.1 in these bounded reference bursts. No DSP/host or
+listening claim.

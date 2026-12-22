@@ -6579,3 +6579,63 @@ fn expressive_patch_session_state_and_project_round_trip_restore_exactly() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn expressive_patch_mono_fold_and_voice_burst_fallbacks_are_bounded() {
+    use rizz_core::{ConstantTempoMap, TempoBpm};
+    use rizz_dsp::forge::matrix::TrackInput;
+    use rizz_dsp::forge::voice::Gate;
+    use rizz_engine::forge_node::{CompiledNote, ForgeNode, Hooks};
+    use rizz_engine::forge_patch::RecipeBanks;
+
+    #[derive(Default)]
+    struct Counts {
+        starts: usize,
+        steals: usize,
+    }
+    impl Hooks for Counts {
+        fn controls(&mut self, _: &mut [TrackInput; 7]) {}
+        fn gate(&mut self, gate: Gate) {
+            if let Gate::Start { stolen, .. } = gate {
+                self.starts += 1;
+                self.steals += usize::from(stolen.is_some());
+            }
+        }
+    }
+    fn render(raw: &str, count: u8) -> (Vec<f32>, Vec<f32>, Counts) {
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(raw).unwrap();
+        let notes = (0..count)
+            .map(|i| CompiledNote {
+                start: 0,
+                off: 24_000,
+                note_tick: 0,
+                lane: i,
+                key: 48 + i * 3,
+                velocity: 127,
+            })
+            .collect::<Vec<_>>();
+        let map = ConstantTempoMap::new(TempoBpm::new(120.0).unwrap(), 48_000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &notes).unwrap();
+        let positions: Vec<i64> = (0..48_000).collect();
+        let mut left = vec![0.0; 48_000];
+        let mut right = vec![0.0; 48_000];
+        let mut counts = Counts::default();
+        node.render_with(&positions, &mut left, &mut right, &mut counts);
+        (left, right, counts)
+    }
+
+    let pad = include_str!("../expressive-patches/slow-horizon-pad.patch.json");
+    let (left, right, eight) = render(pad, 8);
+    assert_eq!((eight.starts, eight.steals), (8, 0));
+    assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+    let mono = left
+        .iter()
+        .zip(&right)
+        .map(|(l, r)| (l + r) * 0.5)
+        .collect::<Vec<_>>();
+    let mono_rms = (mono.iter().map(|x| f64::from(x * x)).sum::<f64>() / mono.len() as f64).sqrt();
+    assert!(mono_rms > 0.001);
+    let (_, _, nine) = render(pad, 9);
+    assert_eq!((nine.starts, nine.steals), (9, 1));
+}
