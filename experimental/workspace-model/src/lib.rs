@@ -1845,6 +1845,75 @@ impl WorkspaceTransaction {
         Ok(())
     }
 
+    /// Equalize split ratios inside one visible subtree as a single validated
+    /// transaction operation. Terminal leaf counts ignore collapsed subtrees so
+    /// visible tiles receive equal area across uneven leaf counts and orthogonal
+    /// splits. Fully hidden branches keep their existing ratios; the topology,
+    /// collapsed/maximized state, tab order and group IDs are not rebuilt.
+    /// A tab-only subtree is an explicit successful no-op.
+    pub fn equalize_subtree(
+        &mut self,
+        panels: &PanelCatalog,
+        group: GroupId,
+    ) -> Result<(), TransactionError> {
+        if !group_exists_in_workspace(&self.workspace, group) {
+            return Err(TransactionError::UnknownGroup { group });
+        }
+        if group_is_projection_collapsed(&self.workspace, group) {
+            return Err(TransactionError::GroupCollapsed { group });
+        }
+        let mut detached = detach_workspace(&self.workspace);
+        let mut changed = false;
+        if let Some(root) = detached.main.as_mut() {
+            changed = equalize_subtree_in_node(root, group, &detached.collapsed);
+        }
+        if !changed {
+            for floating in &mut detached.floats {
+                if let Some(root) = floating.root.as_mut() {
+                    changed = equalize_subtree_in_node(root, group, &detached.collapsed);
+                    if changed {
+                        break;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return Err(TransactionError::UnknownGroup { group });
+        }
+        self.replace_staged(detached, panels)
+    }
+
+    /// Equalize every split ratio in one complete window root as a single
+    /// validated transaction operation. Floating windows are independent; the
+    /// operation never crosses window boundaries or alters hidden/closed items.
+    pub fn equalize_window(
+        &mut self,
+        panels: &PanelCatalog,
+        window: WindowId,
+    ) -> Result<(), TransactionError> {
+        let mut detached = detach_workspace(&self.workspace);
+        let changed = if window == WindowId::MAIN {
+            detached.main.as_mut().is_some_and(|root| {
+                equalize_node_ratios(root, &detached.collapsed);
+                true
+            })
+        } else {
+            detached
+                .floats
+                .iter_mut()
+                .find(|floating| floating.window == window)
+                .and_then(|floating| floating.root.as_mut())
+                .is_some_and(|root| {
+                    equalize_node_ratios(root, &detached.collapsed);
+                    true
+                })
+        };
+        if !changed {
+            return Err(TransactionError::UnknownWindow { window });
+        }
+        self.replace_staged(detached, panels)
+    }
+
     /// Replace one window root with an equal arrangement of its terminal tab
     /// groups, preserving each tab group's members/order/active panel. Horizontal
     /// and vertical accept two or more groups; `Grid2x2` requires exactly four.
@@ -2801,6 +2870,41 @@ fn equal_rectangles(area: Rect, count: usize, arrangement: EqualArrangement) -> 
             }
         })
         .collect()
+}
+
+fn equalize_node_ratios(node: &mut LayoutNode, collapsed: &BTreeSet<GroupId>) -> usize {
+    if collapsed.contains(&node.group_id()) {
+        return 0;
+    }
+    match node {
+        LayoutNode::Tabs(_) => 1,
+        LayoutNode::Split(group) => {
+            let first = equalize_node_ratios(&mut group.first, collapsed);
+            let second = equalize_node_ratios(&mut group.second, collapsed);
+            if first > 0 && second > 0 {
+                group.ratio_bp = arrangement_ratio(first, first + second);
+            }
+            first + second
+        }
+    }
+}
+
+fn equalize_subtree_in_node(
+    node: &mut LayoutNode,
+    target: GroupId,
+    collapsed: &BTreeSet<GroupId>,
+) -> bool {
+    if node.group_id() == target {
+        equalize_node_ratios(node, collapsed);
+        return true;
+    }
+    match node {
+        LayoutNode::Tabs(_) => false,
+        LayoutNode::Split(group) => {
+            equalize_subtree_in_node(&mut group.first, target, collapsed)
+                || equalize_subtree_in_node(&mut group.second, target, collapsed)
+        }
+    }
 }
 
 fn terminal_tab_nodes(node: &LayoutNode) -> Vec<LayoutNode> {
@@ -4165,6 +4269,12 @@ pub enum WorkspaceCommand {
         area: Rect,
         arrangement: EqualArrangement,
     },
+    EqualizeSubtree {
+        group: GroupId,
+    },
+    EqualizeWindow {
+        window: WindowId,
+    },
     ArrangeWindow {
         window: WindowId,
         arrangement: EqualArrangement,
@@ -4255,6 +4365,12 @@ impl WorkspaceCommandPlan {
                 }
                 WorkspaceCommand::GatherFloats { area, arrangement } => {
                     transaction.gather_floats(panels, *area, *arrangement)
+                }
+                WorkspaceCommand::EqualizeSubtree { group } => {
+                    transaction.equalize_subtree(panels, *group)
+                }
+                WorkspaceCommand::EqualizeWindow { window } => {
+                    transaction.equalize_window(panels, *window)
                 }
                 WorkspaceCommand::ArrangeWindow {
                     window,
